@@ -1,0 +1,35 @@
+{
+  "name": "payonce",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A refund agent that never pays twice",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "dev": "node scripts/dev.ts",
+    "migrate": "node scripts/migrate.ts",
+    "server": "node src/server.ts",
+    "worker": "node src/worker.ts",
+    "test": "node test/run.ts",
+    "drill": "node drill/run.ts",
+    "eval": "node eval/run.ts",
+    "lint": "biome check .",
+    "typecheck": "tsc"
+  },
+  "dependencies": {
+    "@fastify/static": "11.0.0",
+    "fastify": "5.12.10",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.6.12",
+    "@types/node": "26.6.12",
+    "@types/pg": "8.23.1",
+    "embedded-postgres": "19.0.0-beta.20",
+    "playwright-core": "1.66.1",
+    "typescript": "7.1.2"
+  }
+}
