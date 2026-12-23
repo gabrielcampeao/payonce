@@ -43,7 +43,7 @@ export function createModel(options: {
         tools,
         tool_choice: "required",
         temperature: 0,
-        max_tokens: 2000,
+        max_tokens: 1000,
       }),
       signal: AbortSignal.timeout(options.timeoutMs),
     });

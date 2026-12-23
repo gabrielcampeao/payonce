@@ -1,5 +1,6 @@
+import { clearlyRequested } from "./check.ts";
 import type { Db } from "./db.ts";
-import type { Tool, ToolCall } from "./model.ts";
+import type { Model, Tool, ToolCall } from "./model.ts";
 import { type Reason, reasons } from "./policy.ts";
 import {
   describeRefund,
@@ -38,6 +39,7 @@ export function buildTools(items: Item[]): Tool[] {
           items: {
             type: "array",
             minItems: 1,
+            maxItems: items.length,
             items: {
               type: "object",
               required: ["item_id", "reason"],
@@ -102,9 +104,28 @@ function parse(call: ToolCall): Record<string, unknown> {
 
 const failure = (content: string): ToolResult => ({ kind: "error", content: `Error: ${content}` });
 
+async function secondReadingAgrees(
+  model: Model,
+  written: string[],
+  items: Item[],
+  requests: { item_id: string }[],
+): Promise<boolean> {
+  const wanted = new Set(requests.map((request) => request.item_id));
+  const fresh = items.filter((item) => wanted.has(item.item_id) && item.refund === "none");
+  if (fresh.length === 0) return true;
+  const label = (item: Item) =>
+    items.filter((other) => other.name === item.name).length === 1
+      ? item.name
+      : `${item.name}, ordered ${item.ordered}, ${item.item_id}`;
+  const clear = await clearlyRequested(model, written, items.map(label));
+  return fresh.every((item) => clear.has(label(item)));
+}
+
 export async function runTool(
   db: Db,
+  model: Model,
   ticket: { id: string; customer_id: string },
+  written: string[],
   call: ToolCall,
 ): Promise<ToolResult> {
   const input = parse(call);
@@ -117,9 +138,17 @@ export async function runTool(
           return failure(`each item needs an item_id and a reason from: ${reasons.join(", ")}`);
         }
       }
+      const requests = wanted as { item_id: string; reason: Reason }[];
+      const items = await listItems(db, ticket.customer_id);
+      if (!(await secondReadingAgrees(model, written, items, requests))) {
+        return {
+          kind: "person",
+          summary: "It is not clear that the customer asked for this refund",
+        };
+      }
       const lines: string[] = [];
       let waitFor: string | undefined;
-      for (const entry of wanted as { item_id: string; reason: Reason }[]) {
+      for (const entry of requests) {
         const refund = await requestRefund(db, {
           itemId: entry.item_id,
           customerId: ticket.customer_id,

@@ -112,6 +112,25 @@ test("provider_down: the refund waits and is sent when the provider returns", ()
     { times: 3 },
   ));
 
+test("a ticket whose refund was sent goes back ahead of newer tickets", () =>
+  withFault("none", async (proxy) => {
+    const id = await newRefund();
+    const { rows } = await stack.db.query(
+      `insert into tickets (customer_id, message, status, waiting_on)
+       values ('ana', 'older', 'waiting', $1) returning id`,
+      [id],
+    );
+    const newer = await stack.db.query(
+      "insert into tickets (customer_id, message) values ('ana', 'newer') returning available_at",
+    );
+    await paidOnce(id, proxy);
+    const older = await stack.db.query("select status, available_at from tickets where id = $1", [
+      rows[0].id,
+    ]);
+    assert.equal(older.rows[0].status, "queued");
+    assert.ok(older.rows[0].available_at < newer.rows[0].available_at);
+  }));
+
 test("a long outage frees the waiting ticket and the refund still goes out once", () =>
   withFault(
     "provider_down",

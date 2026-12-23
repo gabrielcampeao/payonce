@@ -13,7 +13,8 @@ interface Case {
 
 required("MODEL_URL");
 const model = required("MODEL_NAME");
-const cases = JSON.parse(await readFile("eval/cases.json", "utf8")) as Case[];
+const set = process.argv.includes("--tuning") ? "tuning" : "unseen";
+const cases = JSON.parse(await readFile(`eval/${set}.json`, "utf8")) as Case[];
 const postgres = await startPostgres(await mkdtemp(join(tmpdir(), "payonce-eval-")), false);
 process.env.TEST_POSTGRES_URL = postgres.url("postgres");
 const stack = await startStack({ POLL_MS: "50" });
@@ -65,6 +66,7 @@ try {
     const got = names.length > 0 ? names : chosen;
     const correct = JSON.stringify(got) === JSON.stringify(entry.expect);
     results.push({ ...entry, got, correct });
+    process.stdout.write(".");
     if (!correct) console.log(`expected ${entry.expect}, got ${got}: ${entry.text}`);
   }
 } finally {
@@ -82,6 +84,6 @@ console.log(`Messages that refunded an item nobody asked for: ${wrongMoney}`);
 if (process.argv.includes("--save")) {
   await writeFile(
     "docs/eval.json",
-    `${JSON.stringify({ model, correct, wrongMoney, results }, null, 2)}\n`,
+    `${JSON.stringify({ model, set, correct, wrongMoney, results }, null, 2)}\n`,
   );
 }

@@ -301,6 +301,13 @@ form {
   max-width: 34rem;
 }
 
+form.inline {
+  grid-template-columns: 1fr auto auto;
+  align-items: end;
+  max-width: 48rem;
+  margin-top: 1.5rem;
+}
+
 form h1 {
   margin-bottom: 0.25rem;
 }
@@ -354,6 +361,10 @@ textarea {
 
   #detail {
     padding: 1.25rem;
+  }
+
+  form.inline {
+    grid-template-columns: 1fr;
   }
 
   main:not(.open, .signed-out) #detail,

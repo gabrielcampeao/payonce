@@ -13,6 +13,7 @@ import {
   refundQuery,
 } from "./refunds.ts";
 import { addMessage, createTicket, replyAsPerson } from "./tickets.ts";
+import { listItems } from "./tools.ts";
 
 const db = connect(required("DATABASE_URL"));
 const digest = (value: string) => createHash("sha256").update(value).digest();
@@ -179,6 +180,7 @@ await app.register(
             doubtful: refund.status === "sending" && refund.attempts >= doubtfulAttempts,
           })),
           events: events.rows,
+          items: await listItems(db, ticket.rows[0].customer_id),
         };
       },
     );
@@ -192,19 +194,28 @@ await app.register(
       },
     );
 
-    operator.post<{ Body: { itemId: string; reason: Reason } }>(
+    operator.post<{ Body: { itemId: string; reason: Reason; ticketId?: string } }>(
       "/refunds",
       {
         schema: {
           body: {
             type: "object",
             required: ["itemId", "reason"],
-            properties: { itemId: id, reason: { type: "string", enum: [...reasons] } },
+            properties: {
+              itemId: id,
+              reason: { type: "string", enum: [...reasons] },
+              ticketId: uuid,
+            },
           },
         },
       },
       async (request, reply) => {
-        const result = await operatorRefund(db, request.body.itemId, request.body.reason);
+        const result = await operatorRefund(
+          db,
+          request.body.itemId,
+          request.body.reason,
+          request.body.ticketId,
+        );
         if (!result) return reply.code(404).send({ error: "item not found" });
         const { id: refundId, status } = result.refund;
         return reply.code(result.created ? 202 : 200).send({ id: refundId, status });

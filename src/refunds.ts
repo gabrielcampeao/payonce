@@ -89,6 +89,14 @@ async function createRefund(
   return refund;
 }
 
+async function linkRefund(tx: Tx, ticketId: string, refundId: string): Promise<void> {
+  await tx.query(
+    `insert into ticket_refunds (ticket_id, refund_id) values ($1, $2)
+     on conflict (ticket_id, refund_id) do update set asked_at = clock_timestamp()`,
+    [ticketId, refundId],
+  );
+}
+
 export function requestRefund(
   db: Db,
   request: { itemId: string; customerId: string; reason: Reason; ticketId: string },
@@ -123,10 +131,7 @@ export function requestRefund(
       });
       await record(tx, { ...request, refundId: refund.id, kind: `refund_${status}`, detail: rule });
     }
-    await tx.query(
-      "insert into ticket_refunds (ticket_id, refund_id) values ($1, $2) on conflict (ticket_id, refund_id) do update set asked_at = clock_timestamp()",
-      [request.ticketId, refund.id],
-    );
+    await linkRefund(tx, request.ticketId, refund.id);
     return refund;
   });
 }
@@ -135,10 +140,18 @@ export function operatorRefund(
   db: Db,
   itemId: string,
   reason: Reason,
+  ticketId?: string,
 ): Promise<{ refund: Refund; created: boolean } | null> {
   return inTx(db, async (tx) => {
     const item = await findItem(tx, itemId);
     if (!item) return null;
+    if (ticketId) {
+      const ticket = await tx.query("select 1 from tickets where id = $1 and customer_id = $2", [
+        ticketId,
+        item.customer_id,
+      ]);
+      if (ticket.rowCount === 0) return null;
+    }
     const existing = await findRefund(tx, item.id);
     if (existing) return { refund: existing, created: false };
     const refund = await createRefund(tx, item, {
@@ -147,6 +160,7 @@ export function operatorRefund(
       rule: "operator",
       decided_by: "operator",
     });
+    if (ticketId) await linkRefund(tx, ticketId, refund.id);
     await record(tx, { refundId: refund.id, kind: "refund_approved", detail: "operator" });
     return { refund, created: true };
   });
@@ -220,7 +234,7 @@ async function announce(tx: Tx, refundId: string): Promise<void> {
 
 export async function wakeTickets(tx: Tx, refundId: string): Promise<void> {
   await tx.query(
-    `update tickets set status = 'queued', waiting_on = null, available_at = now()
+    `update tickets set status = 'queued', waiting_on = null, available_at = created_at
      where waiting_on = $1`,
     [refundId],
   );

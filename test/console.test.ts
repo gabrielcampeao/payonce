@@ -80,6 +80,22 @@ test("denying in the browser sends nothing", async () => {
   assert.equal(rows.length, 0);
 });
 
+test("a person can refund an item from the ticket and the customer is told", async () => {
+  await stack.order({
+    customerId: "Sol",
+    customerName: "Sol",
+    items: [{ name: "Mug", cents: 900 }],
+  });
+  const ticketId = await createTicket(stack.db, "Sol", "Something odd happened with my order.");
+  await stack.db.query("update tickets set status = 'needs_person' where id = $1", [ticketId]);
+  await page.goto(`${base}/#${ticketId}`);
+  await page.getByRole("button", { name: "Refund this item" }).click();
+  await page.getByText("Mug: your refund of $9.00 was sent.").waitFor();
+  await page.getByLabel("Your reply to the customer").fill("Sorry about that, Sol.");
+  await page.getByRole("button", { name: "Send reply" }).click();
+  await page.locator("article").getByText("Sorry about that, Sol.").waitFor();
+});
+
 test("what the customer writes is shown as text, never run", async () => {
   const attack = `<img src=x onerror="document.title='broken in'"> <script>alert(1)</script>`;
   await stack.order({

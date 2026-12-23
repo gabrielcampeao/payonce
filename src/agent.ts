@@ -85,11 +85,12 @@ async function converse(db: Db, model: Model, ticket: Ticket): Promise<void> {
       return close(db, ticket, "needs_person", handOffText, "the model did not choose an action");
     }
 
+    const written = messages.flatMap((entry) => (entry.role === "user" ? [entry.content] : []));
     let text = resultText;
     let failed = false;
     let settled = false;
     for (const call of latest.tool_calls) {
-      const result = await runTool(db, ticket, call);
+      const result = await runTool(db, model, ticket, written, call);
       if (result.kind === "wait") {
         if (await park(db, ticket, result.refundId)) return;
         settled = true;

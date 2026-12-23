@@ -96,6 +96,14 @@ test("asking twice for the same refund returns the first one", async () => {
   );
 });
 
+test("a refund cannot be tied to the ticket of another customer", async () => {
+  const { items } = await stack.order(lamp);
+  await stack.order({ ...lamp, customerId: "bruno", customerName: "Bruno" });
+  const { id } = await read<{ id: string }>(call("/customers/bruno/tickets", { message: "hi" }));
+  const body = { itemId: items[0]?.id, reason: "damaged", ticketId: id };
+  assert.equal((await call("/refunds", body)).status, 404);
+});
+
 test("a decision made on an old view is refused", async () => {
   const { items } = await stack.order(lamp);
   const reply = await call("/refunds", { itemId: items[0]?.id, reason: "damaged" });

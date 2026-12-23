@@ -235,6 +235,40 @@ function refundRow(refund) {
   );
 }
 
+function refundBox(ticket) {
+  const items = ticket.items.filter((item) => item.refund === "none");
+  const open = ticket.status === "done" || ticket.status === "needs_person";
+  if (items.length === 0 || !open) return [];
+  const pick = (name, label, options) =>
+    h(
+      "label",
+      {},
+      label,
+      h("select", { name }, ...options.map(([value, text]) => h("option", { value }, text))),
+    );
+  return [
+    h(
+      "form",
+      {
+        class: "message inline",
+        onsubmit: send((event) =>
+          api("/refunds", {
+            ...Object.fromEntries(new FormData(event.target)),
+            ticketId: ticket.id,
+          }),
+        ),
+      },
+      pick(
+        "itemId",
+        "Refund an item yourself",
+        items.map((item) => [item.item_id, `${item.name}, ${item.price}`]),
+      ),
+      pick("reason", "Reason", Object.entries(reasons)),
+      h("button", { class: "second" }, "Refund this item"),
+    ),
+  ];
+}
+
 function writeBox(label, action, path) {
   return h(
     "form",
@@ -288,6 +322,7 @@ async function showTicket(id) {
     ...(ticket.refunds.length > 0
       ? [h("h2", {}, "Refunds"), ...ticket.refunds.map(refundRow)]
       : []),
+    ...refundBox(ticket),
     h("h2", {}, "History"),
     h(
       "ol",
