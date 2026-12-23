@@ -96,6 +96,39 @@ test("a person can refund an item from the ticket and the customer is told", asy
   await page.locator("article").getByText("Sorry about that, Sol.").waitFor();
 });
 
+test("a draft stays with its ticket and the chosen item survives an update", async () => {
+  const ticket = async (name: string) => {
+    await stack.order({
+      customerId: name,
+      customerName: name,
+      items: [
+        { name: "Lamp", cents: 900 },
+        { name: "Mug", cents: 800 },
+      ],
+    });
+    const id = await createTicket(stack.db, name, `Hello from ${name}`);
+    await stack.db.query("update tickets set status = 'needs_person' where id = $1", [id]);
+    return id;
+  };
+  const [first, second] = [await ticket("Vera"), await ticket("Igor")];
+  const reply = page.getByLabel("Your reply to the customer");
+  const chosen = page.getByLabel("Refund an item yourself");
+  await page.goto(`${base}/#${first}`);
+  await page.locator("article").getByText("Hello from Vera").waitFor();
+  await reply.fill("Only for Vera");
+  await chosen.selectOption({ index: 1 });
+  const mug = await chosen.inputValue();
+  await stack.db.query("insert into events (ticket_id, kind) values ($1, 'agent_retried')", [
+    first,
+  ]);
+  await page.getByText("The agent will try again").waitFor();
+  assert.equal(await reply.inputValue(), "Only for Vera");
+  assert.equal(await chosen.inputValue(), mug);
+  await page.goto(`${base}/#${second}`);
+  await page.locator("article").getByText("Hello from Igor").waitFor();
+  assert.equal(await reply.inputValue(), "");
+});
+
 test("what the customer writes is shown as text, never run", async () => {
   const attack = `<img src=x onerror="document.title='broken in'"> <script>alert(1)</script>`;
   await stack.order({
@@ -104,7 +137,7 @@ test("what the customer writes is shown as text, never run", async () => {
     items: [{ name: "Mug", cents: 900 }],
   });
   await page.goto(`${base}/#new`);
-  await page.getByRole("combobox").selectOption("Rui");
+  await page.locator("[name=customerId]").selectOption("Rui");
   await page.getByLabel("What the customer wrote").fill(attack);
   await page.getByRole("button", { name: "Open ticket" }).click();
   await page.locator("article").getByText(attack).waitFor();

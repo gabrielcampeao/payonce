@@ -194,13 +194,13 @@ await app.register(
       },
     );
 
-    operator.post<{ Body: { itemId: string; reason: Reason; ticketId?: string } }>(
+    operator.post<{ Body: { itemId: string; reason: Reason; ticketId: string } }>(
       "/refunds",
       {
         schema: {
           body: {
             type: "object",
-            required: ["itemId", "reason"],
+            required: ["itemId", "reason", "ticketId"],
             properties: {
               itemId: id,
               reason: { type: "string", enum: [...reasons] },

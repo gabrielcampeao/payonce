@@ -153,6 +153,31 @@ test("a long outage frees the waiting ticket and the refund still goes out once"
     { times: 6 },
   ));
 
+test("a ticket is freed even if the worker died in the try that should have freed it", () =>
+  withFault(
+    "provider_down",
+    async () => {
+      const id = await newRefund();
+      await stack.db.query("update refunds set status = 'sending', attempts = 5 where id = $1", [
+        id,
+      ]);
+      const { rows } = await stack.db.query(
+        `insert into tickets (customer_id, message, status, waiting_on)
+         values ('ana', 'hello', 'waiting', $1) returning id`,
+        [id],
+      );
+      await until("the freed ticket", async () => {
+        const found = await stack.db.query("select status from tickets where id = $1", [
+          rows[0].id,
+        ]);
+        return found.rows[0].status !== "waiting";
+      });
+      assert.equal((await state(id)).status, "sending");
+      await settled(id);
+    },
+    { times: 2, env: { RETRY_BASE_MS: "30" } },
+  ));
+
 test("worker_killed: a new process finishes without paying again", () =>
   withFault("worker_killed", async (proxy) => {
     const id = await newRefund();

@@ -54,7 +54,7 @@ async function postpone(db: Db, refund: Refund, delayMs: number, message: string
     if (refund.attempts <= doubtfulAttempts) {
       await record(tx, { refundId: refund.id, kind: "refund_unconfirmed", detail: message });
     }
-    if (refund.attempts === doubtfulAttempts) await wakeTickets(tx, refund.id);
+    if (refund.attempts >= doubtfulAttempts) await wakeTickets(tx, refund.id);
   });
 }
 

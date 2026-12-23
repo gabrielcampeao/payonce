@@ -81,7 +81,11 @@ export function replyAsPerson(db: Db, ticketId: string, text: string): Promise<v
       "update tickets set status = 'done' where id = $1 and status in ('done', 'needs_person')",
       [ticketId],
     );
-    if (rowCount === 0) throw new Problem(409, "the agent is still working on this ticket");
+    if (rowCount === 0) {
+      const { rows } = await tx.query("select 1 from tickets where id = $1", [ticketId]);
+      if (!rows[0]) throw new Problem(404, "ticket not found");
+      throw new Problem(409, "the agent is still working on this ticket");
+    }
     await append(tx, ticketId, { role: "assistant", content: text });
     await tx.query("insert into replies (ticket_id, body) values ($1, $2)", [ticketId, text]);
     await record(tx, { ticketId, kind: "person_replied" });

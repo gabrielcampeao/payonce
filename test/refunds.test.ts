@@ -38,6 +38,11 @@ test("ten requests for one item create one refund", async () => {
   assert.equal(refunds[0]?.status, "approved");
 });
 
+test("the database refuses a reason that is not on the list", async () => {
+  const [itemId] = await order("rita", 2400);
+  await assert.rejects(operatorRefund(stack.db, itemId, "never_arrived" as never), /check/);
+});
+
 test("splitting a claim into parallel requests does not beat the customer limit", async () => {
   const items = await order("bruno", 9000, 9000, 9000, 9000);
   const ticketId = await ticket("bruno");

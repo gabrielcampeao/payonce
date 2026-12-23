@@ -27,7 +27,7 @@ create table refunds (
   customer_id text not null references customers (id),
   amount_cents integer not null check (amount_cents > 0),
   currency text not null,
-  reason text not null,
+  reason text not null check (reason in ('damaged', 'wrong_item', 'not_received', 'changed_mind')),
   status text not null check (status in ('review', 'approved', 'sending', 'paid', 'denied', 'failed')),
   rule text not null,
   decided_by text not null check (decided_by in ('policy', 'operator')),

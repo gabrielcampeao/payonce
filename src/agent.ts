@@ -79,6 +79,10 @@ async function converse(db: Db, model: Model, ticket: Ticket): Promise<void> {
   let decision = messages.at(-1)?.decision;
   if (!decision) {
     decision = await readRequest(model, messages, await listItems(db, ticket.customer_id));
+    const last = messages.findLast((message) => message.decision)?.decision;
+    if (decision.action === "ask_customer" && last?.action === "ask_customer") {
+      decision = { action: "ask_person", summary: "The customer did not say which item" };
+    }
     await save(db, ticket, decision);
   }
 

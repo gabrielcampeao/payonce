@@ -156,6 +156,14 @@ describe("a ticket answered by a real model", { skip, concurrency: true }, () =>
     assert.equal(await bank(items[0]?.id ?? ""), 0);
     assert.equal(await bank(items[1]?.id ?? ""), 1);
   });
+
+  test("calls a person when the customer does not say which item twice", async () => {
+    await stack.order({ customerId: "lia", customerName: "Lia", items: [lamp, mug] });
+    const id = await open("lia", "I want a refund.");
+    assert.match((await finished(id)).text, /Which item would you like us to refund/);
+    await addMessage(stack.db, "lia", id, "I just want my money back.");
+    assert.equal((await finished(id, 2)).status, "needs_person");
+  });
 });
 
 describe("a worker that dies in the middle of a conversation", { skip }, () => {

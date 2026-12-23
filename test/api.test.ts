@@ -51,13 +51,23 @@ test("invalid input is refused before it reaches the database", async () => {
     assert.equal((await call(path, { message })).status, 400);
   }
   assert.equal((await call("/tickets/not-a-uuid")).status, 400);
-  assert.equal((await call("/refunds", { itemId: "x", reason: "because" })).status, 400);
+  assert.equal(
+    (await call("/refunds", { itemId: "x", reason: "because", ticketId: nowhere })).status,
+    400,
+  );
+  assert.equal((await call("/refunds", { itemId: "x", reason: "damaged" })).status, 400);
 });
+
+const nowhere = "00000000-0000-4000-8000-000000000000";
 
 test("unknown customers, tickets and items are not found", async () => {
   assert.equal((await call("/customers/nobody/tickets", { message: "hi" })).status, 404);
-  assert.equal((await call("/tickets/00000000-0000-4000-8000-000000000000")).status, 404);
-  assert.equal((await call("/refunds", { itemId: "nothing", reason: "damaged" })).status, 404);
+  assert.equal((await call(`/tickets/${nowhere}`)).status, 404);
+  assert.equal(
+    (await call("/refunds", { itemId: "nothing", reason: "damaged", ticketId: nowhere })).status,
+    404,
+  );
+  assert.equal((await call(`/tickets/${nowhere}/replies`, { message: "hi" })).status, 404);
 });
 
 test("a customer cannot read or write in the ticket of another", async () => {
@@ -86,7 +96,8 @@ test("a customer who writes too much is asked to stop", async () => {
 
 test("asking twice for the same refund returns the first one", async () => {
   const { items } = await stack.order(lamp);
-  const body = { itemId: items[0]?.id, reason: "damaged" };
+  const ticket = await read<{ id: string }>(call("/customers/ana/tickets", { message: "hi" }));
+  const body = { itemId: items[0]?.id, reason: "damaged", ticketId: ticket.id };
   const first = await call("/refunds", body);
   const second = await call("/refunds", body);
   assert.deepEqual([first.status, second.status], [202, 200]);
@@ -106,7 +117,9 @@ test("a refund cannot be tied to the ticket of another customer", async () => {
 
 test("a decision made on an old view is refused", async () => {
   const { items } = await stack.order(lamp);
-  const reply = await call("/refunds", { itemId: items[0]?.id, reason: "damaged" });
+  const ticket = await read<{ id: string }>(call("/customers/ana/tickets", { message: "hi" }));
+  const body = { itemId: items[0]?.id, reason: "damaged", ticketId: ticket.id };
+  const reply = await call("/refunds", body);
   const { id } = (await reply.json()) as { id: string };
   assert.equal(
     (await call(`/refunds/${id}/decision`, { decision: "deny", from: "review" })).status,

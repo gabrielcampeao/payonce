@@ -246,7 +246,11 @@ function refundBox(ticket) {
       "label",
       {},
       label,
-      h("select", { name }, ...options.map(([value, text]) => h("option", { value }, text))),
+      h(
+        "select",
+        { name, required: "" },
+        ...options.map(([value, text]) => h("option", { value }, text)),
+      ),
     );
   return [
     h(
@@ -286,13 +290,17 @@ function writeBox(label, action, path) {
   );
 }
 
+const fields = () => [...detail.querySelectorAll("textarea, select")];
+const entry = (field) => [field.labels[0].firstChild.textContent, field.value];
+
 async function showTicket(id) {
   const ticket = await api(`/tickets/${encodeURIComponent(id)}`);
   if (location.hash.slice(1) !== id) return;
   const version = JSON.stringify(ticket);
   if (shown === version) return;
   shown = version;
-  const draft = detail.querySelector("textarea")?.value ?? "";
+  const typed = detail.dataset.ticket === id ? new Map(fields().map(entry)) : new Map();
+  detail.dataset.ticket = id;
   detail.replaceChildren(
     h("a", { class: "back", href: "#" }, "All tickets"),
     h("div", { class: "title" }, h("h1", {}, ticket.customer), badge(ticketStatus[ticket.status])),
@@ -340,8 +348,10 @@ async function showTicket(id) {
       }),
     ),
   );
-  const field = detail.querySelector("textarea");
-  if (field) field.value = draft;
+  for (const field of fields()) {
+    const [label] = entry(field);
+    if (typed.has(label)) field.value = typed.get(label);
+  }
 }
 
 async function showList(current) {
