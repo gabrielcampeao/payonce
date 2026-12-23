@@ -126,15 +126,24 @@ function askPerson(form: Form): Decision {
 }
 
 const unspaced =
-  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/gu;
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]\p{M}*/gu;
+
+const common = ["a", "an", "and", "for", "in", "of", "on", "the", "to", "with"];
 
 function split(text: string): string[] {
-  return (
+  const words =
     text
       .toLowerCase()
       .replace(unspaced, " $& ")
-      .match(/[\p{L}\p{M}\p{N}]+/gu) ?? []
-  );
+      .match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+  return words
+    .filter((word) => !common.includes(word))
+    .map((word) =>
+      word
+        .replace(/ies$/, "y")
+        .replace(/(?<=ss|x|ch|sh)es$/, "")
+        .replace(/(?<=[^s])s$/, ""),
+    );
 }
 
 function hasWords(text: string, words: string): boolean {
@@ -144,18 +153,20 @@ function hasWords(text: string, words: string): boolean {
 }
 
 function fitsAnother(words: string, item: string, names: string[], written: string): boolean {
-  if (item === everything) return false;
-  const wrote = (text: string) => (word: string) =>
-    split(text).some((entry) => entry.startsWith(word));
+  const wanted = split(words);
+  const wrote = split(written);
   const own = split(item);
-  const shared = own.filter(wrote(words));
+  const shared = own.filter((word) => wanted.includes(word));
   return names.some((name) => {
     if (name === item) return false;
     const other = split(name);
-    if (shared.length === 0) return other.some(wrote(words));
+    if (shared.length === 0) return other.some((word) => wanted.includes(word));
     if (!shared.every((word) => other.includes(word))) return false;
-    const extra = other.filter((word) => !own.includes(word));
-    return shared.length < own.length || extra.some(wrote(written));
+    return (
+      shared.length < own.length ||
+      hasWords(written, name) ||
+      other.some((word) => !own.includes(word) && wrote.includes(word))
+    );
   });
 }
 

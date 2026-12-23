@@ -252,6 +252,46 @@ const cases: [string, Form, Check, string, Item[], string][] = [
     "ask_customer",
   ],
   [
+    "another name for an item when a different item has a one letter word",
+    form("1"),
+    check(["the couch", "Sofa"]),
+    "Refund the couch",
+    [item("1", "Sofa"), item("4", "T-shirt")],
+    "refund",
+  ],
+  [
+    "a short name when a longer one only shares a common word with the message",
+    form("1"),
+    check(["desk lamp", "Desk lamp"]),
+    "Refund my desk lamp, it arrived with a crack",
+    [item("1", "Desk lamp"), item("4", "Desk lamp with USB port")],
+    "refund",
+  ],
+  [
+    "a name that only starts like the word the customer wrote",
+    form("1"),
+    check(["pencil", "Pen"]),
+    "Refund my pencil",
+    [item("1", "Pen"), item("4", "Pencil")],
+    "ask_customer",
+  ],
+  [
+    "a short name read from the irregular plural of a longer one",
+    form("1"),
+    check(["desk lamp", "Desk lamp"]),
+    "Refund my desk lamp batteries",
+    [item("1", "Desk lamp"), item("4", "Desk lamp battery")],
+    "ask_customer",
+  ],
+  [
+    "every item of one kind read as the whole order",
+    { ...form("1", "2", "3"), which_items: "whole_order" },
+    check(["every lamp", "everything"]),
+    "Refund every lamp",
+    items,
+    "ask_customer",
+  ],
+  [
     "an item named in a language without spaces",
     form("1"),
     check(["台灯", "Desk lamp"]),
@@ -292,6 +332,23 @@ const cases: [string, Form, Check, string, Item[], string][] = [
     "ask_person",
   ],
 ];
+
+for (const [chosen, other, words, text] of [
+  ["T-shirt", "Polo shirt", "the shirt", "Refund the shirt"],
+  ["Lamp 1", "Lamp 10", "lamp 10", "Refund lamp 10"],
+  ["Black cap", "Black cape", "black cape", "Refund the black cape"],
+  ["Coffee mug", "Coffee mugs set", "coffee mugs", "Refund the coffee mugs set"],
+  ["Chocolate milk", "Milk chocolate", "milk chocolate", "Refund the milk chocolate"],
+] as const) {
+  cases.push([
+    `${chosen} when the customer may mean ${other}`,
+    form("1"),
+    check([words, chosen]),
+    text,
+    [item("1", chosen), item("2", other)],
+    "ask_customer",
+  ]);
+}
 
 for (const [name, first, second, text, list, action] of cases) {
   test(`${name}: ${action}`, () => {
