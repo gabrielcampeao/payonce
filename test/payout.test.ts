@@ -65,12 +65,19 @@ async function paidOnce(id: string, proxy: FaultProxy) {
 async function withFault(
   fault: Fault,
   body: (proxy: FaultProxy) => Promise<void>,
-  options: { times?: number; delayMs?: number; env?: Env; workers?: number } = {},
+  options: {
+    times?: number;
+    delayMs?: number;
+    env?: Env;
+    workers?: number;
+    lookupDelayMs?: () => number;
+  } = {},
 ) {
   let worker: Service | undefined;
   const proxy = await startProxy({
     target: stack.providerUrl,
     delayMs: options.delayMs ?? 900,
+    lookupDelayMs: options.lookupDelayMs ?? (() => 0),
     fault: (_reference, attempt) => (attempt <= (options.times ?? 1) ? fault : "none"),
     kill: async () => {
       await worker?.kill();
@@ -191,6 +198,27 @@ test("slow_reply: a second worker takes over and both agree", () =>
     delayMs: 2500,
     env: { PROVIDER_TIMEOUT_MS: "5000" },
   }));
+
+test("a lookup slower than the lease sends no money in that try", () => {
+  const delays = [1200];
+  return withFault(
+    "provider_down",
+    async (proxy) => {
+      const id = await newRefund();
+      await until("the late try", async () => {
+        const { last_error } = await state(id);
+        return last_error?.includes("the lease ran out");
+      });
+      assert.deepEqual(await inBank(id), []);
+      await paidOnce(id, proxy);
+      assert.equal(proxy.attempts(id), 2);
+    },
+    {
+      lookupDelayMs: () => delays.shift() ?? 0,
+      env: { PROVIDER_TIMEOUT_MS: "5000", PAYOUT_LOOPS: "1" },
+    },
+  );
+});
 
 test("lost_reply after the provider forgot the key", () =>
   withFault("lost_reply", async (proxy) => paidOnce(await newRefund(), proxy), {

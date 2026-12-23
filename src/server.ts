@@ -13,7 +13,7 @@ import {
   type Refund,
   refundQuery,
 } from "./refunds.ts";
-import { addMessage, createTicket, replyAsPerson } from "./tickets.ts";
+import { addMessage, createTicket, eraseCustomer, replyAsPerson } from "./tickets.ts";
 
 const db = connect(required("DATABASE_URL"));
 const digest = (value: string) => createHash("sha256").update(value).digest();
@@ -129,6 +129,19 @@ await app.register(
       const { rows } = await db.query("select id, name from customers order by name limit 200");
       return rows;
     });
+
+    operator.delete<{ Params: { customerId: string } }>(
+      "/customers/:customerId",
+      {
+        schema: {
+          params: { type: "object", required: ["customerId"], properties: { customerId: id } },
+        },
+      },
+      async (request, reply) => {
+        await eraseCustomer(db, request.params.customerId);
+        return reply.code(204).send();
+      },
+    );
 
     operator.get("/tickets", async () => {
       const { rows } = await db.query(

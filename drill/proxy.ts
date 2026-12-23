@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage } from "node:http";
 import type { AddressInfo } from "node:net";
+import { setTimeout as sleep } from "node:timers/promises";
 
 export type Fault =
   | "none"
@@ -22,6 +23,7 @@ export interface ProxyOptions {
   target: string;
   fault(reference: string, attempt: number): Fault;
   delayMs: number;
+  lookupDelayMs?(): number;
   kill?(): Promise<void>;
 }
 
@@ -34,7 +36,7 @@ async function read(request: IncomingMessage): Promise<string> {
 export async function startProxy(options: ProxyOptions): Promise<FaultProxy> {
   const counts = new Map<string, number>();
   const running = new Set<Promise<void>>();
-  const wait = () => new Promise((resolve) => setTimeout(resolve, options.delayMs));
+  const wait = () => sleep(options.delayMs);
 
   const server = createServer((request, response) => {
     const work = (async () => {
@@ -58,7 +60,10 @@ export async function startProxy(options: ProxyOptions): Promise<FaultProxy> {
       };
       const hangUp = () => void request.socket.destroy();
 
-      if (request.method !== "POST") return answer(await forward());
+      if (request.method !== "POST") {
+        await sleep(options.lookupDelayMs?.() ?? 0);
+        return answer(await forward());
+      }
 
       const { reference } = JSON.parse(body) as { reference: string };
       const attempt = (counts.get(reference) ?? 0) + 1;

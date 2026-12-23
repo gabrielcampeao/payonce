@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { freePort } from "../scripts/postgres.ts";
+import { requestRefund } from "../src/refunds.ts";
 import { dailyMessages } from "../src/tickets.ts";
 import { type Stack, startStack } from "./support/stack.ts";
 
@@ -14,10 +15,13 @@ before(async () => {
 });
 after(() => stack?.stop());
 
-const call = (path: string, body?: unknown, token = "operator") =>
+const call = (path: string, body?: unknown, token = "operator", method = body ? "POST" : "GET") =>
   fetch(`${base}/api${path}`, {
-    method: body ? "POST" : "GET",
-    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    method,
+    headers: {
+      authorization: `Bearer ${token}`,
+      ...(body ? { "content-type": "application/json" } : {}),
+    },
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
 
@@ -113,6 +117,48 @@ test("a refund cannot be tied to the ticket of another customer", async () => {
   const { id } = await read<{ id: string }>(call("/customers/bruno/tickets", { message: "hi" }));
   const body = { itemId: items[0]?.id, reason: "damaged", ticketId: id };
   assert.equal((await call("/refunds", body)).status, 404);
+});
+
+test("erasing a customer removes what they wrote and keeps the refund", async () => {
+  const words = "my secret address is 12 Hill Road";
+  const { items } = await stack.order({ ...lamp, customerId: "nina", customerName: "Nina Lopes" });
+  const { id } = await read<{ id: string }>(call("/customers/nina/tickets", { message: words }));
+  const erase = (token: string) => call("/customers/nina", undefined, token, "DELETE");
+  await stack.db.query("update tickets set status = 'needs_person' where id = $1", [id]);
+  await call(`/tickets/${id}/replies`, { message: words });
+  await stack.db.query(
+    "insert into events (ticket_id, kind, detail) values ($1, 'handed_to_person', $2)",
+    [id, words],
+  );
+  const refund = await requestRefund(stack.db, {
+    itemId: items[0]?.id ?? "",
+    customerId: "nina",
+    reason: "damaged",
+    ticketId: id,
+  });
+  assert.equal((await erase("shop")).status, 401);
+  assert.equal((await erase("operator")).status, 409);
+  await stack.db.query(
+    "update refunds set status = 'paid', provider_refund_id = 're_nina' where id = $1",
+    [refund?.id],
+  );
+  assert.equal((await erase("operator")).status, 204);
+
+  const { rows: tables } = await stack.db.query<{ name: string }>(
+    "select table_name as name from information_schema.tables where table_schema = 'public'",
+  );
+  for (const { name } of tables) {
+    const { rows } = await stack.db.query(
+      `select 1 from ${name} t where t::text like '%Hill Road%' or t::text like '%Nina Lopes%'`,
+    );
+    assert.equal(rows.length, 0, name);
+  }
+  const { rows } = await stack.db.query(
+    "select r.status, e.kind from refunds r join events e on e.refund_id = r.id where r.id = $1",
+    [refund?.id],
+  );
+  assert.deepEqual(rows, [{ status: "paid", kind: "refund_approved" }]);
+  assert.equal((await call("/customers/nobody", undefined, "operator", "DELETE")).status, 404);
 });
 
 test("a decision made on an old view is refused", async () => {

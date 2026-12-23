@@ -74,6 +74,33 @@ export function addMessage(
   });
 }
 
+export function eraseCustomer(db: Db, customerId: string): Promise<void> {
+  return inTx(db, async (tx) => {
+    const customer = await tx.query("update customers set name = 'Erased' where id = $1", [
+      customerId,
+    ]);
+    if (customer.rowCount === 0) throw new Problem(404, "customer not found");
+    const open = await tx.query(
+      `select 1 from refunds where customer_id = $1 and status in ('review', 'approved', 'sending')`,
+      [customerId],
+    );
+    if (open.rowCount !== 0) throw new Problem(409, "this customer has a refund in progress");
+    const { rows } = await tx.query<{ id: string }>(
+      "select id from tickets where customer_id = $1 for update",
+      [customerId],
+    );
+    const tickets = [rows.map((row) => row.id)];
+    await tx.query(
+      "update events set ticket_id = null where ticket_id = any($1) and refund_id is not null",
+      tickets,
+    );
+    for (const table of ["events", "messages", "replies", "ticket_refunds"]) {
+      await tx.query(`delete from ${table} where ticket_id = any($1)`, tickets);
+    }
+    await tx.query("delete from tickets where id = any($1)", tickets);
+  });
+}
+
 export function replyAsPerson(db: Db, ticketId: string, text: string): Promise<void> {
   return inTx(db, async (tx) => {
     checkText(text);

@@ -48,7 +48,7 @@ The tests that need a model run when `MODEL_URL` and `MODEL_NAME` are set.
 - The payment provider is a sandbox included here. A real one needs its own version of [`src/provider.ts`](src/provider.ts). It must accept idempotency keys and let you search refunds.
 - A request that is still on its way after the provider forgets its key could pay again.
 - The rules are fixed in [`src/policy.ts`](src/policy.ts): 30 days, $100 per item and $200 per customer every 30 days without approval.
-- Conversations stay in the database. There is no command to erase a customer yet.
+- Conversations stay in the database until you call `DELETE /api/customers/:id` with `OPERATOR_TOKEN`. It erases the name and every message, and keeps the refund records.
 - Models read differently. Run `npm run eval` with yours before you trust it with money.
 - Customer messages go to the server in `MODEL_URL`. Choose one you trust with them.
 
