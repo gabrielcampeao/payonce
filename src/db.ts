@@ -7,7 +7,12 @@ export type Tx = pg.PoolClient;
 pg.types.setTypeParser(pg.types.builtins.INT8, Number);
 
 export function connect(url: string): Db {
-  const pool = new pg.Pool({ connectionString: url, max: 10 });
+  const pool = new pg.Pool({
+    connectionString: url,
+    max: 10,
+    connectionTimeoutMillis: 10_000,
+    statement_timeout: 30_000,
+  });
   pool.on("error", (error) => console.error(`database connection lost: ${error.message}`));
   return pool;
 }

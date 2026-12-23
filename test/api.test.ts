@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { freePort } from "../scripts/postgres.ts";
+import { dailyMessages } from "../src/tickets.ts";
 import { type Stack, startStack } from "./support/stack.ts";
 
 let stack: Stack;
@@ -20,35 +21,67 @@ const call = (path: string, body?: unknown, token = "operator") =>
     ...(body ? { body: JSON.stringify(body) } : {}),
   });
 
+async function read<T>(reply: Promise<Response>): Promise<T> {
+  return (await (await reply).json()) as T;
+}
+
 const lamp = {
   customerId: "ana",
   customerName: "Ana",
   items: [{ name: "Desk lamp", cents: 2400 }],
 };
 
-test("every route under /api needs the token", async () => {
-  for (const path of ["/tickets", "/customers", "/tickets/x"]) {
+test("each token opens only its own routes", async () => {
+  for (const path of ["/tickets", "/customers", "/customers/ana/tickets/x"]) {
     assert.equal((await call(path, undefined, "wrong")).status, 401);
   }
-  assert.equal((await fetch(`${base}/api/refunds`, { method: "POST" })).status, 401);
   assert.equal((await fetch(`${base}/health`)).status, 200);
+  await stack.order(lamp);
+  assert.equal((await call("/customers/ana/tickets", { message: "hi" }, "shop")).status, 202);
+  assert.equal((await call("/tickets", undefined, "shop")).status, 401);
+  assert.equal((await call("/customers", undefined, "shop")).status, 401);
+  assert.equal((await call("/refunds", { itemId: "x", reason: "damaged" }, "shop")).status, 401);
 });
 
 test("invalid input is refused before it reaches the database", async () => {
-  assert.equal((await call("/tickets", { customerId: "ana" })).status, 400);
-  assert.equal((await call("/tickets", { customerId: "ana", message: "   " })).status, 400);
-  assert.equal(
-    (await call("/tickets", { customerId: "ana", message: "a".repeat(4001) })).status,
-    400,
-  );
+  await stack.order(lamp);
+  const path = "/customers/ana/tickets";
+  assert.equal((await call(path, {})).status, 400);
+  for (const message of ["   ", "a".repeat(4001), "a\u0000b", "a\ud800b"]) {
+    assert.equal((await call(path, { message })).status, 400);
+  }
   assert.equal((await call("/tickets/not-a-uuid")).status, 400);
   assert.equal((await call("/refunds", { itemId: "x", reason: "because" })).status, 400);
 });
 
 test("unknown customers, tickets and items are not found", async () => {
-  assert.equal((await call("/tickets", { customerId: "nobody", message: "hi" })).status, 404);
+  assert.equal((await call("/customers/nobody/tickets", { message: "hi" })).status, 404);
   assert.equal((await call("/tickets/00000000-0000-4000-8000-000000000000")).status, 404);
   assert.equal((await call("/refunds", { itemId: "nothing", reason: "damaged" })).status, 404);
+});
+
+test("a customer cannot read or write in the ticket of another", async () => {
+  await stack.order(lamp);
+  await stack.order({ ...lamp, customerId: "bruno", customerName: "Bruno" });
+  const { id } = await read<{ id: string }>(
+    call("/customers/ana/tickets", { message: "hi" }, "shop"),
+  );
+  await stack.db.query("update tickets set status = 'done' where id = $1", [id]);
+  assert.equal((await call(`/customers/bruno/tickets/${id}`, undefined, "shop")).status, 404);
+  const path = `/tickets/${id}/messages`;
+  assert.equal((await call(`/customers/bruno${path}`, { message: "hi" }, "shop")).status, 409);
+  assert.equal((await call(`/customers/ana${path}`, { message: "hi" }, "shop")).status, 202);
+});
+
+test("a customer who writes too much is asked to stop", async () => {
+  await stack.order({ ...lamp, customerId: "carla", customerName: "Carla" });
+  const replies = await Promise.all(
+    Array.from({ length: dailyMessages + 5 }, () =>
+      call("/customers/carla/tickets", { message: "hello" }, "shop"),
+    ),
+  );
+  assert.equal(replies.filter((reply) => reply.status === 202).length, dailyMessages);
+  assert.equal(replies.filter((reply) => reply.status === 429).length, 5);
 });
 
 test("asking twice for the same refund returns the first one", async () => {
@@ -73,18 +106,24 @@ test("a decision made on an old view is refused", async () => {
   );
 });
 
-test("a ticket shows what the customer wrote", async () => {
+test("a person can take over and the customer reads the reply", async () => {
   await stack.order(lamp);
-  const opened = await call("/tickets", {
-    customerId: "ana",
-    message: "Olá, <b>my lamp</b> broke 💡",
-  });
-  const { id } = (await opened.json()) as { id: string };
-  const ticket = (await (await call(`/tickets/${id}`)).json()) as {
-    status: string;
-    conversation: { body: string }[];
-  };
-  assert.equal(ticket.status, "queued");
-  assert.equal(ticket.conversation[0]?.body, "Olá, <b>my lamp</b> broke 💡");
-  assert.equal((await call(`/tickets/${id}/messages`, { message: "hello?" })).status, 409);
+  const text = "Olá, <b>my lamp</b> broke 💡";
+  const { id } = await read<{ id: string }>(
+    call("/customers/ana/tickets", { message: text }, "shop"),
+  );
+  assert.equal((await call(`/tickets/${id}/replies`, { message: "Hello Ana." })).status, 409);
+  await stack.db.query("update tickets set status = 'needs_person' where id = $1", [id]);
+  assert.equal((await call(`/tickets/${id}/replies`, { message: "Hello Ana." })).status, 201);
+  const ticket = await read<{ status: string; conversation: { author: string; body: string }[] }>(
+    call(`/customers/ana/tickets/${id}`, undefined, "shop"),
+  );
+  assert.equal(ticket.status, "done");
+  assert.deepEqual(
+    ticket.conversation.map((entry) => [entry.author, entry.body]),
+    [
+      ["customer", text],
+      ["shop", "Hello Ana."],
+    ],
+  );
 });

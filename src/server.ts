@@ -1,20 +1,34 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import files from "@fastify/static";
-import Fastify from "fastify";
+import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import { number, required } from "./config.ts";
 import { connect, migrate } from "./db.ts";
 import { type Reason, reasons } from "./policy.ts";
-import { decideRefund, operatorRefund, refundQuery } from "./refunds.ts";
-import { addMessage, createTicket } from "./tickets.ts";
+import {
+  decideRefund,
+  doubtfulAttempts,
+  operatorRefund,
+  type Refund,
+  refundQuery,
+} from "./refunds.ts";
+import { addMessage, createTicket, replyAsPerson } from "./tickets.ts";
 
 const db = connect(required("DATABASE_URL"));
 const digest = (value: string) => createHash("sha256").update(value).digest();
-const token = digest(`Bearer ${required("API_TOKEN")}`);
+const operatorToken = digest(`Bearer ${required("OPERATOR_TOKEN")}`);
+const shopToken = digest(`Bearer ${required("SHOP_TOKEN")}`);
+if (shopToken.equals(operatorToken)) {
+  throw new Error("SHOP_TOKEN and OPERATOR_TOKEN must be different");
+}
 
-const app = Fastify({ bodyLimit: 32_768 });
+const app = Fastify({ bodyLimit: 32_768, requestTimeout: 30_000 });
 const uuid = { type: "string", format: "uuid" };
-const text = { type: "string", minLength: 1, maxLength: 4000, pattern: "\\S" };
+const message = {
+  type: "object",
+  required: ["message"],
+  properties: { message: { type: "string", minLength: 1, maxLength: 4000, pattern: "\\S" } },
+};
 const id = { type: "string", minLength: 1, maxLength: 200 };
 const params = { type: "object", required: ["id"], properties: { id: uuid } };
 
@@ -27,9 +41,9 @@ app.addHook("onSend", async (_request, reply) => {
   });
 });
 
-app.setErrorHandler<Error & { statusCode?: number }>((error, _request, reply) => {
+app.setErrorHandler<Error & { statusCode?: number; code?: string }>((error, _request, reply) => {
   const status = error.statusCode ?? 500;
-  if (status >= 500) console.error(error);
+  if (status >= 500) console.error(`request failed: ${error.code ?? error.name} ${error.message}`);
   return reply.code(status).send({ error: status >= 500 ? "internal error" : error.message });
 });
 
@@ -40,70 +54,111 @@ app.get("/health", async () => {
 
 await app.register(files, { root: fileURLToPath(new URL("../public", import.meta.url)) });
 
+function guard(...allowed: Buffer[]) {
+  return async (request: FastifyRequest, reply: FastifyReply) => {
+    const given = digest(request.headers.authorization ?? "");
+    if (!allowed.some((token) => timingSafeEqual(given, token))) {
+      return reply.code(401).send({ error: "unauthorized" });
+    }
+    reply.header("cache-control", "no-store");
+  };
+}
+
+async function readConversation(ticketId: string) {
+  const { rows } = await db.query(
+    `select 'customer' as author, body->>'content' as body, created_at from messages
+     where ticket_id = $1 and body->>'role' = 'user'
+     union all select 'shop', body, created_at from replies where ticket_id = $1
+     order by created_at`,
+    [ticketId],
+  );
+  return rows;
+}
+
 await app.register(
-  async (api) => {
-    api.addHook("onRequest", async (request, reply) => {
-      if (!timingSafeEqual(digest(request.headers.authorization ?? ""), token)) {
-        return reply.code(401).send({ error: "unauthorized" });
-      }
-      reply.header("cache-control", "no-store");
-    });
+  async (shop) => {
+    shop.addHook("onRequest", guard(shopToken, operatorToken));
+    const owner = { type: "object", required: ["customerId"], properties: { customerId: id } };
+    const owned = {
+      type: "object",
+      required: ["customerId", "id"],
+      properties: { customerId: id, id: uuid },
+    };
 
-    api.get("/customers", async () => {
-      const { rows } = await db.query("select id, name from customers order by name limit 200");
-      return rows;
-    });
-
-    api.get("/tickets", async () => {
-      const { rows } = await db.query(
-        `select t.id, c.name as customer, t.message, t.created_at, t.status,
-                exists (
-                  select 1 from ticket_refunds l join refunds r on r.id = l.refund_id
-                  where l.ticket_id = t.id and r.status in ('review', 'failed')
-                ) as needs_decision
-         from tickets t join customers c on c.id = t.customer_id
-         order by t.created_at desc limit 100`,
-      );
-      return rows;
-    });
-
-    api.post<{ Body: { customerId: string; message: string } }>(
-      "/tickets",
-      {
-        schema: {
-          body: {
-            type: "object",
-            required: ["customerId", "message"],
-            properties: { customerId: id, message: text },
-          },
-        },
-      },
+    shop.post<{ Params: { customerId: string }; Body: { message: string } }>(
+      "/",
+      { schema: { params: owner, body: message } },
       async (request, reply) => {
-        const ticketId = await createTicket(db, request.body.customerId, request.body.message);
-        if (!ticketId) return reply.code(404).send({ error: "customer not found" });
+        const ticketId = await createTicket(db, request.params.customerId, request.body.message);
         return reply.code(202).send({ id: ticketId });
       },
     );
 
-    api.get<{ Params: { id: string } }>(
+    shop.get<{ Params: { customerId: string; id: string } }>(
+      "/:id",
+      { schema: { params: owned } },
+      async (request, reply) => {
+        const { rows } = await db.query(
+          "select id, status, created_at from tickets where id = $1 and customer_id = $2",
+          [request.params.id, request.params.customerId],
+        );
+        if (!rows[0]) return reply.code(404).send({ error: "ticket not found" });
+        return { ...rows[0], conversation: await readConversation(rows[0].id) };
+      },
+    );
+
+    shop.post<{ Params: { customerId: string; id: string }; Body: { message: string } }>(
+      "/:id/messages",
+      { schema: { params: owned, body: message } },
+      async (request, reply) => {
+        const { customerId, id: ticketId } = request.params;
+        await addMessage(db, customerId, ticketId, request.body.message);
+        return reply.code(202).send({ id: ticketId });
+      },
+    );
+  },
+  { prefix: "/api/customers/:customerId/tickets" },
+);
+
+await app.register(
+  async (operator) => {
+    operator.addHook("onRequest", guard(operatorToken));
+
+    operator.get("/customers", async () => {
+      const { rows } = await db.query("select id, name from customers order by name limit 200");
+      return rows;
+    });
+
+    operator.get("/tickets", async () => {
+      const { rows } = await db.query(
+        `select t.id, c.name as customer, t.message, t.created_at, t.status, d.decision
+         from tickets t join customers c on c.id = t.customer_id
+         left join lateral (
+           select case when r.status = 'sending' then 'doubtful' else r.status end as decision
+           from ticket_refunds l join refunds r on r.id = l.refund_id
+           where l.ticket_id = t.id and (r.status in ('review', 'failed')
+             or (r.status = 'sending' and r.attempts >= $1))
+           order by r.created_at limit 1
+         ) d on true
+         order by (d.decision is not null or t.status = 'needs_person') desc, t.created_at desc
+         limit 100`,
+        [doubtfulAttempts],
+      );
+      return rows;
+    });
+
+    operator.get<{ Params: { id: string } }>(
       "/tickets/:id",
       { schema: { params } },
       async (request, reply) => {
         const values = [request.params.id];
         const ticket = await db.query(
-          `select t.id, c.name as customer, t.status, t.created_at
+          `select t.id, t.customer_id, c.name as customer, t.status, t.created_at
            from tickets t join customers c on c.id = t.customer_id where t.id = $1`,
           values,
         );
         if (!ticket.rows[0]) return reply.code(404).send({ error: "ticket not found" });
-        const conversation = await db.query(
-          `select 'customer' as author, body->>'content' as body, created_at from messages
-           where ticket_id = $1 and body->>'role' = 'user'
-           union all select 'shop', body, created_at from replies where ticket_id = $1
-           order by created_at`,
-          values,
-        );
-        const refunds = await db.query(
+        const refunds = await db.query<Refund>(
           `${refundQuery} join ticket_refunds l on l.refund_id = r.id
            where l.ticket_id = $1 order by r.created_at`,
           values,
@@ -118,29 +173,26 @@ await app.register(
         );
         return {
           ...ticket.rows[0],
-          conversation: conversation.rows,
-          refunds: refunds.rows,
+          conversation: await readConversation(request.params.id),
+          refunds: refunds.rows.map((refund) => ({
+            ...refund,
+            doubtful: refund.status === "sending" && refund.attempts >= doubtfulAttempts,
+          })),
           events: events.rows,
         };
       },
     );
 
-    api.post<{ Params: { id: string }; Body: { message: string } }>(
-      "/tickets/:id/messages",
-      {
-        schema: {
-          params,
-          body: { type: "object", required: ["message"], properties: { message: text } },
-        },
-      },
+    operator.post<{ Params: { id: string }; Body: { message: string } }>(
+      "/tickets/:id/replies",
+      { schema: { params, body: message } },
       async (request, reply) => {
-        const added = await addMessage(db, request.params.id, request.body.message);
-        if (!added) return reply.code(409).send({ error: "this ticket is not open for messages" });
-        return reply.code(202).send({ id: request.params.id });
+        await replyAsPerson(db, request.params.id, request.body.message);
+        return reply.code(201).send({ id: request.params.id });
       },
     );
 
-    api.post<{ Body: { itemId: string; reason: Reason } }>(
+    operator.post<{ Body: { itemId: string; reason: Reason } }>(
       "/refunds",
       {
         schema: {
@@ -159,7 +211,7 @@ await app.register(
       },
     );
 
-    api.post<{
+    operator.post<{
       Params: { id: string };
       Body: { decision: "approve" | "deny"; from: "review" | "denied" | "failed" };
     }>(

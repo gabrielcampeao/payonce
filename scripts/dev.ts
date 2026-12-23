@@ -35,7 +35,8 @@ const orders: NewOrder[] = [
   },
 ];
 
-required("API_TOKEN");
+required("OPERATOR_TOKEN");
+required("SHOP_TOKEN");
 const providerUrl = "http://127.0.0.1:4100";
 await mkdir(".data", { recursive: true });
 const postgres = await startPostgres(".data/postgres", true);

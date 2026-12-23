@@ -82,7 +82,8 @@ export async function startStack(extra: Env = {}): Promise<Stack> {
     SANDBOX_PORT: String(port),
     PROVIDER_URL: `http://127.0.0.1:${port}`,
     PROVIDER_KEY: "sandbox",
-    API_TOKEN: "operator",
+    OPERATOR_TOKEN: "operator",
+    SHOP_TOKEN: "shop",
     ...extra,
   };
   const services: Service[] = [];

@@ -161,6 +161,10 @@ time,
   white-space: nowrap;
 }
 
+.ticket[aria-current] .status:not(.wait, .bad, .good) {
+  background: #fff;
+}
+
 .status.wait {
   background: var(--wait-fill);
   color: var(--wait);

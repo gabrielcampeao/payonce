@@ -73,6 +73,7 @@ create table ticket_refunds (
   ticket_id uuid not null references tickets (id),
   refund_id uuid not null references refunds (id),
   asked_at timestamptz not null default clock_timestamp(),
+  told_status text,
   primary key (ticket_id, refund_id)
 );
 create index on ticket_refunds (refund_id);

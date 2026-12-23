@@ -8,7 +8,7 @@ import { startStack, until } from "../test/support/stack.ts";
 
 interface Case {
   text: string;
-  expect: string[] | "question" | "person";
+  expect: string[] | "question" | "person" | "none";
 }
 
 required("MODEL_URL");
@@ -32,17 +32,17 @@ try {
         { name: "Rain jacket", cents: 7900 },
       ],
     });
-    tickets.push((await createTicket(stack.db, customerId, entry.text)) ?? "");
+    tickets.push(await createTicket(stack.db, customerId, entry.text));
   }
   for (let worker = 0; worker < 2; worker++) await stack.start("src/worker.ts", "worker ready");
 
   for (const [index, entry] of cases.entries()) {
     const id = tickets[index];
-    const status = await until(
+    await until(
       entry.text,
       async () => {
         const { rows } = await stack.db.query("select status from tickets where id = $1", [id]);
-        return ["done", "needs_person"].includes(rows[0].status) && (rows[0].status as string);
+        return ["done", "needs_person"].includes(rows[0].status) && true;
       },
       600_000,
     );
@@ -52,7 +52,17 @@ try {
       [id],
     );
     const names = rows.map((row) => row.name);
-    const got = names.length > 0 ? names : status === "done" ? "question" : "person";
+    const calls = await stack.db.query<{ detail: string }>(
+      "select detail from events where ticket_id = $1 and kind = 'tool_called' order by id desc limit 1",
+      [id],
+    );
+    const action = calls.rows[0]?.detail ?? "";
+    const chosen = action.startsWith("ask_customer")
+      ? "question"
+      : action.startsWith("ask_person")
+        ? "person"
+        : "none";
+    const got = names.length > 0 ? names : chosen;
     const correct = JSON.stringify(got) === JSON.stringify(entry.expect);
     results.push({ ...entry, got, correct });
     if (!correct) console.log(`expected ${entry.expect}, got ${got}: ${entry.text}`);

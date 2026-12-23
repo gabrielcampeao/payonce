@@ -41,7 +41,7 @@ async function largeRefund(customerId: string, message: string) {
     itemId: items[0]?.id ?? "",
     customerId,
     reason: "damaged",
-    ticketId: ticketId ?? "",
+    ticketId,
   });
   assert.equal(refund?.status, "review");
   return { ticketId, refundId: refund.id };

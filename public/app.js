@@ -18,6 +18,7 @@ const refundStatus = {
   paid: ["Paid", "good"],
   denied: ["Denied", ""],
   failed: ["Not sent", "bad"],
+  doubtful: ["Not confirmed", "bad"],
 };
 
 const rules = {
@@ -25,6 +26,7 @@ const rules = {
   outside_window: "Delivered more than 30 days ago",
   not_delivered: "No delivery on record",
   delivery_disputed: "The customer says it never arrived, but it was delivered",
+  other_currency: "Paid in a currency without automatic limits",
   over_item_limit: "Above the limit for one item",
   over_customer_limit: "Above the monthly limit for this customer",
   operator: "Requested by a person",
@@ -43,6 +45,7 @@ const history = {
   tool_called: (event) => ["The agent chose an action", event.detail],
   agent_replied: () => ["The reply was sent"],
   handed_to_person: (event) => ["Passed to a person", event.detail],
+  person_replied: () => ["A person replied"],
   agent_retried: (event) => ["The agent will try again", event.detail],
   refund_approved: (event) => [`${event.item}: approved by ${who(event)}`],
   refund_review: (event) => [`${event.item}: waiting for a person`],
@@ -158,7 +161,11 @@ async function showForm() {
       "form",
       {
         onsubmit: send(async (event) => {
-          const { id } = await api("/tickets", Object.fromEntries(new FormData(event.target)));
+          const form = new FormData(event.target);
+          const { id } = await api(
+            `/customers/${encodeURIComponent(form.get("customerId"))}/tickets`,
+            { message: form.get("message") },
+          );
           location.hash = id;
         }),
       },
@@ -187,7 +194,12 @@ async function showForm() {
 function refundRow(refund) {
   const decide = (decision) =>
     send(() => api(`/refunds/${refund.id}/decision`, { decision, from: refund.status }));
-  const open = refund.status === "review" || refund.status === "failed";
+  const labels = {
+    review: `Approve ${money(refund)}`,
+    failed: "Try again",
+    denied: "Approve anyway",
+  };
+  const approve = labels[refund.status];
   return h(
     "div",
     { class: "refund" },
@@ -195,7 +207,7 @@ function refundRow(refund) {
       "div",
       { class: "title" },
       h("strong", {}, refund.item_name),
-      badge(refundStatus[refund.status]),
+      badge(refundStatus[refund.doubtful ? "doubtful" : refund.status]),
     ),
     h("span", { class: "amount" }, money(refund)),
     h(
@@ -206,18 +218,35 @@ function refundRow(refund) {
       refund.status === "failed" ? ` ${refund.last_error}.` : "",
     ),
     h("span", { class: "quiet" }, refund.provider_refund_id ?? ""),
-    open
+    approve
       ? h(
           "div",
           { class: "actions" },
           h(
             "button",
-            { onclick: decide("approve") },
-            refund.status === "failed" ? "Try again" : `Approve ${money(refund)}`,
+            { class: refund.status === "denied" ? "second" : "", onclick: decide("approve") },
+            approve,
           ),
-          h("button", { class: "second", onclick: decide("deny") }, "Deny"),
+          refund.status === "review"
+            ? h("button", { class: "second", onclick: decide("deny") }, "Deny")
+            : undefined,
         )
       : undefined,
+  );
+}
+
+function writeBox(label, action, path) {
+  return h(
+    "form",
+    {
+      class: "message",
+      onsubmit: send(async (event) => {
+        await api(path, Object.fromEntries(new FormData(event.target)));
+        event.target.reset();
+      }),
+    },
+    h("label", {}, label, h("textarea", { name: "message", required: "", maxlength: "4000" })),
+    h("button", { class: "second" }, action),
   );
 }
 
@@ -244,27 +273,15 @@ async function showTicket(id) {
         h("p", {}, message.body),
       ),
     ),
+    ...(ticket.status === "needs_person"
+      ? [writeBox("Your reply to the customer", "Send reply", `/tickets/${ticket.id}/replies`)]
+      : []),
     ...(ticket.status === "done"
       ? [
-          h(
-            "form",
-            {
-              class: "message",
-              onsubmit: send(async (event) => {
-                await api(
-                  `/tickets/${ticket.id}/messages`,
-                  Object.fromEntries(new FormData(event.target)),
-                );
-                event.target.reset();
-              }),
-            },
-            h(
-              "label",
-              {},
-              "Next message from the customer",
-              h("textarea", { name: "message", required: "", maxlength: "4000" }),
-            ),
-            h("button", { class: "second" }, "Add message"),
+          writeBox(
+            "Next message from the customer",
+            "Add message",
+            `/customers/${encodeURIComponent(ticket.customer_id)}/tickets/${ticket.id}/messages`,
           ),
         ]
       : []),
@@ -305,7 +322,7 @@ async function showList(current) {
           "aria-current": ticket.id === current ? "true" : undefined,
         },
         h("strong", {}, ticket.customer),
-        badge(ticket.needs_decision ? refundStatus.review : ticketStatus[ticket.status]),
+        badge(ticket.decision ? refundStatus[ticket.decision] : ticketStatus[ticket.status]),
         h("p", {}, ticket.message),
       ),
     ),

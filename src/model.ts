@@ -43,6 +43,7 @@ export function createModel(options: {
         tools,
         tool_choice: "required",
         temperature: 0,
+        max_tokens: 2000,
       }),
       signal: AbortSignal.timeout(options.timeoutMs),
     });
@@ -51,7 +52,7 @@ export function createModel(options: {
     const message = body.choices?.[0]?.message;
     if (!message) throw new Error("the model sent an empty answer");
     const calls = (message.tool_calls ?? []).map((call) => ({
-      id: call.id || randomUUID(),
+      id: randomUUID(),
       type: "function" as const,
       function: { name: call.function.name, arguments: call.function.arguments },
     }));

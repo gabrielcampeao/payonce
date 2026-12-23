@@ -3,8 +3,8 @@ import { inTx } from "./db.ts";
 import type { Message, Model, ToolCall } from "./model.ts";
 import { retryDelay } from "./payout.ts";
 import { explain } from "./provider.ts";
-import { describeRefund, type Refund, record, refundQuery } from "./refunds.ts";
-import { buildTools, listItems, runTool } from "./tools.ts";
+import { describeRefund, doubtfulAttempts, type Refund, record, refundQuery } from "./refunds.ts";
+import { buildTools, type Item, listItems, runTool } from "./tools.ts";
 
 interface Ticket {
   id: string;
@@ -37,7 +37,12 @@ These are the customer's items:
 const handOffText =
   "Thank you for writing. A person on our team will read your request and reply here.";
 const resultText = "Thank you for writing. This is where your request stands.";
-const questionText = "Thank you for writing. Which item would you like us to refund?";
+
+function questionText(items: Item[]): string {
+  const names = items.filter((item) => item.refund === "none").map((item) => item.name);
+  const list = names.length > 0 ? names : items.map((item) => item.name);
+  return `Thank you for writing. Which item would you like us to refund?\n\n${list.join("\n")}`;
+}
 
 export async function workTicket(db: Db, model: Model, options: AgentOptions): Promise<boolean> {
   const ticket = await claim(db, options.leaseMs);
@@ -91,14 +96,17 @@ async function converse(db: Db, model: Model, ticket: Ticket): Promise<void> {
         break;
       }
       if (result.kind === "person") {
+        await answer(db, ticket, turn, call, "The ticket was passed to a person.");
         return close(db, ticket, "needs_person", handOffText, result.summary);
       }
       if (result.kind === "question") {
-        const known = await knownAmounts(db, ticket.customer_id);
-        text = isSafeQuestion(result.text, known) ? result.text : questionText;
+        text = questionText(await listItems(db, ticket.customer_id));
       }
       if (result.kind === "error") failed = true;
-      const content = result.kind === "question" ? "The question was sent." : result.content;
+      const content =
+        result.kind === "question"
+          ? "The customer was asked which item they mean."
+          : result.content;
       await answer(db, ticket, turn, call, content);
     }
     if (settled) continue;
@@ -125,24 +133,6 @@ async function answer(
 ): Promise<void> {
   const saved = turn.some((entry) => entry.role === "tool" && entry.tool_call_id === call.id);
   if (!saved) await append(db, ticket, { role: "tool", tool_call_id: call.id, content });
-}
-
-export function isSafeQuestion(text: string, known: Set<string>): boolean {
-  return text.includes("?") && text.length <= 500 && amountsAreKnown(text, known);
-}
-
-export function amountsAreKnown(text: string, known: Set<string>): boolean {
-  const amounts = text.match(/\d[\d,]*\.\d{2}\b|[$€£]\s?\d[\d,]*/g) ?? [];
-  return amounts.every((amount) => known.has(amount.replace(/[^\d.]/g, "").replace(/\.00$/, "")));
-}
-
-async function knownAmounts(db: Db, customerId: string): Promise<Set<string>> {
-  const { rows } = await db.query<{ amount_cents: number }>(
-    `select i.amount_cents from order_items i join orders o on o.id = i.order_id
-     where o.customer_id = $1`,
-    [customerId],
-  );
-  return new Set(rows.map((row) => (row.amount_cents / 100).toFixed(2).replace(/\.00$/, "")));
 }
 
 async function load(db: Db, ticketId: string): Promise<Message[]> {
@@ -196,8 +186,9 @@ function append(db: Db, ticket: Ticket, message: Message): Promise<void> {
 function park(db: Db, ticket: Ticket, refundId: string): Promise<boolean> {
   return inTx(db, async (tx) => {
     const { rows } = await tx.query(
-      "select 1 from refunds where id = $1 and status in ('approved', 'sending') for update",
-      [refundId],
+      `select 1 from refunds where id = $1 and status in ('approved', 'sending') and attempts < $2
+       for update`,
+      [refundId, doubtfulAttempts],
     );
     if (rows.length === 0) return false;
     await hold(
@@ -234,14 +225,19 @@ function close(
   return inTx(db, async (tx) => {
     const { rows } = await tx.query<Refund>(
       `${refundQuery} join ticket_refunds l on l.refund_id = r.id
-       where l.ticket_id = $1 and l.asked_at > (
+       where l.ticket_id = $1 and (l.told_status is distinct from r.status or l.asked_at > (
          select max(created_at) from messages where ticket_id = $1 and body->>'role' = 'user'
-       ) order by l.asked_at for share of r`,
+       )) order by l.asked_at for share of r`,
       [ticket.id],
     );
     await hold(tx, ticket, "status = $3, lease_until = null, attempts = 0", [status]);
     const body = [text, ...rows.map(describeRefund)].join("\n\n");
     await tx.query("insert into replies (ticket_id, body) values ($1, $2)", [ticket.id, body]);
+    await tx.query(
+      `update ticket_refunds l set told_status = r.status from refunds r
+       where l.ticket_id = $1 and r.id = l.refund_id and r.id = any($2)`,
+      [ticket.id, rows.map((refund) => refund.id)],
+    );
     await record(tx, {
       ticketId: ticket.id,
       kind: status === "done" ? "agent_replied" : "handed_to_person",

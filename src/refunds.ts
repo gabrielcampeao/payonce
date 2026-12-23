@@ -31,6 +31,8 @@ interface Item {
   delivered_at: Date | null;
 }
 
+export const doubtfulAttempts = 5;
+
 export const refundQuery = `
   select r.id, r.item_id, i.name as item_name, o.charge_id, r.customer_id, r.amount_cents,
          r.currency, r.reason, r.status, r.rule, r.decided_by, r.provider_refund_id, r.attempts,
@@ -106,6 +108,7 @@ export function requestRefund(
       );
       const { action, rule } = decide({
         amountCents: item.amount_cents,
+        currency: item.currency,
         deliveredAt: item.delivered_at,
         reason: request.reason,
         autoPaidCents: rows[0]?.total ?? 0,
@@ -155,11 +158,12 @@ export function decideRefund(
   decision: "approve" | "deny",
   from: "review" | "denied" | "failed",
 ): Promise<boolean> {
+  if (decision === "deny" && from !== "review") return Promise.resolve(false);
   return inTx(db, async (tx) => {
     const status = decision === "approve" ? "approved" : "denied";
     const { rowCount } = await tx.query(
       `update refunds set status = $2, decided_by = 'operator', available_at = now(),
-         updated_at = now() where id = $1 and status = $3 and status <> $2`,
+         updated_at = now() where id = $1 and status = $3`,
       [id, status, from],
     );
     if (rowCount === 0) return false;
@@ -204,16 +208,27 @@ async function announce(tx: Tx, refundId: string): Promise<void> {
   const refund = rows[0];
   if (!refund) return;
   await tx.query(
-    `insert into replies (ticket_id, body)
-     select t.id, $2 from ticket_refunds l join tickets t on t.id = l.ticket_id
-     where l.refund_id = $1 and t.status in ('done', 'needs_person')`,
-    [refundId, describeRefund(refund)],
+    `with told as (
+       update ticket_refunds l set told_status = $3 from tickets t
+       where l.refund_id = $1 and t.id = l.ticket_id and t.status in ('done', 'needs_person')
+       returning l.ticket_id
+     ) insert into replies (ticket_id, body) select ticket_id, $2 from told`,
+    [refundId, describeRefund(refund), refund.status],
   );
+  await wakeTickets(tx, refundId);
+}
+
+export async function wakeTickets(tx: Tx, refundId: string): Promise<void> {
   await tx.query(
     `update tickets set status = 'queued', waiting_on = null, available_at = now()
      where waiting_on = $1`,
     [refundId],
   );
+}
+
+export function isMoving(refund: Pick<Refund, "status" | "attempts">): boolean {
+  const open = refund.status === "approved" || refund.status === "sending";
+  return open && refund.attempts < doubtfulAttempts;
 }
 
 export function formatMoney(cents: number, currency: string): string {

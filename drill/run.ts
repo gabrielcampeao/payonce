@@ -36,6 +36,7 @@ interface Result {
   worker: string;
   repeated: number;
   unpaid: number;
+  unrecorded: number;
 }
 
 async function measure(
@@ -89,11 +90,15 @@ async function measure(
     const { rows } = await stack.bank.query<{ total: number }>(
       "select count(*)::int as total from refunds group by reference",
     );
+    const ledger = await stack.db.query<{ total: number }>(
+      "select count(*)::int as total from refunds where status = 'paid'",
+    );
     return {
       fault: scenario.name,
       worker: name,
       repeated: rows.filter((row) => row.total > 1).length,
       unpaid: count - rows.length,
+      unrecorded: count - (ledger.rows[0]?.total ?? 0),
     };
   } finally {
     await stack.stop();
@@ -139,4 +144,6 @@ if (process.argv.includes("--save")) {
   await writeFile("docs/drill.svg", drawChart(names, rows, count));
 }
 const payonce = results.filter((entry) => entry.worker === "Payonce");
-if (unpaid > 0 || payonce.some((entry) => entry.repeated > 0)) process.exitCode = 1;
+if (unpaid > 0 || payonce.some((entry) => entry.repeated > 0 || entry.unrecorded > 0)) {
+  process.exitCode = 1;
+}

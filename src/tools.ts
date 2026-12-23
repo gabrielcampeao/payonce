@@ -1,13 +1,19 @@
 import type { Db } from "./db.ts";
 import type { Tool, ToolCall } from "./model.ts";
 import { type Reason, reasons } from "./policy.ts";
-import { describeRefund, formatMoney, type RefundStatus, requestRefund } from "./refunds.ts";
+import {
+  describeRefund,
+  formatMoney,
+  isMoving,
+  type RefundStatus,
+  requestRefund,
+} from "./refunds.ts";
 
 export type ToolResult =
   | { kind: "refunds"; content: string }
   | { kind: "error"; content: string }
   | { kind: "wait"; refundId: string }
-  | { kind: "question"; text: string }
+  | { kind: "question" }
   | { kind: "person"; summary: string };
 
 export interface Item {
@@ -49,12 +55,8 @@ export function buildTools(items: Item[]): Tool[] {
     type: "function",
     function: {
       name: "ask_customer",
-      description: "Ask the customer one question when it is not clear which item they mean.",
-      parameters: {
-        type: "object",
-        required: ["question"],
-        properties: { question: { type: "string" } },
-      },
+      description: "Ask the customer which item they mean, when it is not clear.",
+      parameters: { type: "object", properties: {} },
     },
   };
   const askPerson: Tool = {
@@ -125,7 +127,7 @@ export async function runTool(
           ticketId: ticket.id,
         });
         if (!refund) return failure(`this customer has no item ${entry.item_id}`);
-        if (refund.status === "approved" || refund.status === "sending") waitFor ??= refund.id;
+        if (isMoving(refund)) waitFor ??= refund.id;
         lines.push(describeRefund(refund));
       }
       return waitFor
@@ -134,7 +136,7 @@ export async function runTool(
     }
 
     case "ask_customer":
-      return { kind: "question", text: String(input.question ?? "").trim() };
+      return { kind: "question" };
 
     case "ask_person":
       return { kind: "person", summary: String(input.summary ?? "").slice(0, 500) };

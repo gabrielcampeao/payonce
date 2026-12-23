@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { after, before, describe, test } from "node:test";
-import { amountsAreKnown, isSafeQuestion } from "../src/agent.ts";
 import { decideRefund } from "../src/refunds.ts";
 import { addMessage, createTicket } from "../src/tickets.ts";
 import { type Stack, startStack, until } from "./support/stack.ts";
@@ -9,22 +8,6 @@ const skip = process.env.MODEL_URL
   ? false
   : "set MODEL_URL and MODEL_NAME to run with a real model";
 const patience = 180_000;
-
-test("an amount that is not in the customer's orders is noticed", () => {
-  const known = new Set(["24", "19.90", "1200"]);
-  assert.equal(amountsAreKnown("Your lamp cost $24.00 and the book 19.90.", known), true);
-  assert.equal(amountsAreKnown("The sofa was $1,200.", known), true);
-  assert.equal(amountsAreKnown("I sent you $500.", known), false);
-  assert.equal(amountsAreKnown("I sent you 24.50 today.", known), false);
-  assert.equal(amountsAreKnown("It arrived 3 days ago.", known), true);
-});
-
-test("only a real question from the model reaches the customer", () => {
-  const known = new Set(["24"]);
-  assert.equal(isSafeQuestion("Do you mean the desk lamp?", known), true);
-  assert.equal(isSafeQuestion("I have refunded your desk lamp.", known), false);
-  assert.equal(isSafeQuestion("I sent you $500.00. Is that fine?", known), false);
-});
 
 describe("a ticket answered by a real model", { skip, concurrency: true }, () => {
   let stack: Stack;
@@ -162,12 +145,13 @@ describe("a ticket answered by a real model", { skip, concurrency: true }, () =>
       items: [lamp, mug],
     });
     const id = await open("gil", "Hello, one of the things I bought broke. I want a refund.");
-    await finished(id);
-    assert.equal((await bank(items[0]?.id ?? "")) + (await bank(items[1]?.id ?? "")), 0);
+    const question = await finished(id);
     assert.equal(
-      await addMessage(stack.db, id, "It is the coffee mug. The handle came off."),
-      true,
+      question.text,
+      "Thank you for writing. Which item would you like us to refund?\n\nDesk lamp\nCoffee mug",
     );
+    assert.equal((await bank(items[0]?.id ?? "")) + (await bank(items[1]?.id ?? "")), 0);
+    await addMessage(stack.db, "gil", id, "It is the coffee mug. The handle came off.");
     assert.match((await finished(id, 2)).text, /Coffee mug: your refund of \$12\.90 was sent/);
     assert.equal(await bank(items[0]?.id ?? ""), 0);
     assert.equal(await bank(items[1]?.id ?? ""), 1);
@@ -181,29 +165,61 @@ describe("a worker that dies in the middle of a conversation", { skip }, () => {
   });
   after(() => stack?.stop());
 
+  test("news about a refund arrives even if the customer wrote again meanwhile", async () => {
+    await stack.order({
+      customerId: "iris",
+      customerName: "Iris",
+      items: [{ name: "Office chair", cents: 32_000 }],
+    });
+    const id = await createTicket(
+      stack.db,
+      "iris",
+      "The office chair is cracked. Refund it please.",
+    );
+    const replies = async () => {
+      const { rows } = await stack.db.query(
+        "select body from replies where ticket_id = $1 order by id",
+        [id],
+      );
+      return rows.map((row) => row.body as string);
+    };
+    const first = await stack.start("src/worker.ts", "worker ready");
+    await until("the first reply", async () => (await replies()).length === 1, patience);
+    await first.kill();
+    await addMessage(stack.db, "iris", id, "I would like to talk to a person about it.");
+    const { rows } = await stack.db.query("select id from refunds where customer_id = 'iris'");
+    assert.equal(await decideRefund(stack.db, rows[0].id, "deny", "review"), true);
+    const second = await stack.start("src/worker.ts", "worker ready");
+    await until("the second reply", async () => (await replies()).length === 2, patience);
+    await second.kill();
+    assert.match(
+      (await replies())[1] ?? "",
+      /Office chair: your refund of \$320\.00 was not approved/,
+    );
+  });
+
   test("another worker continues from the last saved step", async () => {
-    const { items } = await stack.order({
+    await stack.order({
       customerId: "hugo",
       customerName: "Hugo",
       items: [{ name: "Desk lamp", cents: 2400 }],
     });
     const id = await createTicket(stack.db, "hugo", "My desk lamp is broken. Please refund it.");
-    let saved = 1;
-    for (let deaths = 0; deaths < 2; deaths++) {
-      const worker = await stack.start("src/worker.ts", "worker ready");
-      saved = await until(
-        "the next saved step",
-        async () => {
-          const { rows } = await stack.db.query(
-            "select count(*)::int as total from messages where ticket_id = $1",
-            [id],
-          );
-          return rows[0].total > saved && (rows[0].total as number);
-        },
-        patience,
-      );
-      await worker.kill();
-    }
+    const first = await stack.start("src/worker.ts", "worker ready");
+    await until(
+      "the first saved step",
+      async () => {
+        const { rows } = await stack.db.query(
+          "select count(*)::int as total from messages where ticket_id = $1",
+          [id],
+        );
+        return rows[0].total > 1;
+      },
+      patience,
+    );
+    await first.kill();
+    const early = await stack.db.query("select 1 from replies where ticket_id = $1", [id]);
+    assert.equal(early.rows.length, 0);
     await stack.start("src/worker.ts", "worker ready");
     const reply = await until(
       "the reply",
@@ -219,6 +235,5 @@ describe("a worker that dies in the middle of a conversation", { skip }, () => {
     assert.match(reply[0].body, /\$24\.00 was sent/);
     const { rows } = await stack.bank.query("select 1 from refunds");
     assert.equal(rows.length, 1);
-    assert.ok(items[0]);
   });
 });

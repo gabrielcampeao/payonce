@@ -1,7 +1,14 @@
 import type { Db } from "./db.ts";
 import { inTx } from "./db.ts";
 import { explain, type Provider } from "./provider.ts";
-import { finishRefund, type Refund, record, refundQuery } from "./refunds.ts";
+import {
+  doubtfulAttempts,
+  finishRefund,
+  type Refund,
+  record,
+  refundQuery,
+  wakeTickets,
+} from "./refunds.ts";
 
 export interface PayoutOptions {
   leaseMs: number;
@@ -9,7 +16,6 @@ export interface PayoutOptions {
 }
 
 const longestRetryMs = 300_000;
-const recordedAttempts = 5;
 
 export function retryDelay(baseMs: number, attempts: number): number {
   const delay = Math.min(baseMs * 2 ** Math.min(attempts - 1, 20), longestRetryMs);
@@ -44,17 +50,20 @@ async function postpone(db: Db, refund: Refund, delayMs: number, message: string
        where id = $1 and lease_token = $2 and status = 'sending'`,
       [refund.id, refund.lease_token, message, delayMs],
     );
-    if (rowCount && refund.attempts <= recordedAttempts) {
+    if (rowCount === 0) return;
+    if (refund.attempts <= doubtfulAttempts) {
       await record(tx, { refundId: refund.id, kind: "refund_unconfirmed", detail: message });
     }
+    if (refund.attempts === doubtfulAttempts) await wakeTickets(tx, refund.id);
   });
 }
 
-async function settle(provider: Provider, refund: Refund) {
+async function settle(provider: Provider, refund: Refund, deadline: number) {
   if (refund.attempts > 1) {
     const found = await provider.find(refund);
     if (found) return { paid: found };
   }
+  if (Date.now() > deadline) throw new Error("the lease ran out before the payment was sent");
   const result = await provider.send(refund);
   if (result.kind === "paid") return { paid: result.id };
   if (result.kind === "unknown") throw new Error(result.message);
@@ -63,11 +72,12 @@ async function settle(provider: Provider, refund: Refund) {
 }
 
 export async function payNext(db: Db, provider: Provider, options: PayoutOptions) {
+  const deadline = Date.now() + options.leaseMs;
   const refund = await claim(db, options.leaseMs);
   if (!refund) return false;
   let outcome: Awaited<ReturnType<typeof settle>>;
   try {
-    outcome = await settle(provider, refund);
+    outcome = await settle(provider, refund, deadline);
   } catch (error) {
     const delay = retryDelay(options.retryBaseMs, refund.attempts);
     await postpone(db, refund, delay, explain(error));

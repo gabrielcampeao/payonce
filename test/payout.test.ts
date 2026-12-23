@@ -112,6 +112,28 @@ test("provider_down: the refund waits and is sent when the provider returns", ()
     { times: 3 },
   ));
 
+test("a long outage frees the waiting ticket and the refund still goes out once", () =>
+  withFault(
+    "provider_down",
+    async (proxy) => {
+      const id = await newRefund();
+      const { rows } = await stack.db.query(
+        `insert into tickets (customer_id, message, status, waiting_on)
+         values ('ana', 'hello', 'waiting', $1) returning id`,
+        [id],
+      );
+      await until("the ticket", async () => {
+        const ticket = await stack.db.query("select status from tickets where id = $1", [
+          rows[0].id,
+        ]);
+        return ticket.rows[0].status === "queued";
+      });
+      assert.equal((await state(id)).status, "sending");
+      await paidOnce(id, proxy);
+    },
+    { times: 6 },
+  ));
+
 test("worker_killed: a new process finishes without paying again", () =>
   withFault("worker_killed", async (proxy) => {
     const id = await newRefund();
