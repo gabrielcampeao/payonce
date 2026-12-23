@@ -1,28 +1,9 @@
-import { randomUUID } from "node:crypto";
-
-export interface ToolCall {
-  id: string;
-  type: "function";
-  function: { name: string; arguments: string };
+export interface Message {
+  role: "system" | "user" | "assistant";
+  content: string;
 }
 
-export interface AssistantMessage {
-  role: "assistant";
-  content: string | null;
-  tool_calls?: ToolCall[];
-}
-
-export type Message =
-  | { role: "system" | "user"; content: string }
-  | AssistantMessage
-  | { role: "tool"; tool_call_id: string; content: string };
-
-export interface Tool {
-  type: "function";
-  function: { name: string; description: string; parameters: object };
-}
-
-export type Model = (messages: Message[], tools: Tool[]) => Promise<AssistantMessage>;
+export type Model = (messages: Message[], schema: object) => Promise<unknown>;
 
 export function createModel(options: {
   url: string;
@@ -30,7 +11,7 @@ export function createModel(options: {
   key: string | undefined;
   timeoutMs: number;
 }): Model {
-  return async (messages, tools) => {
+  return async (messages, schema) => {
     const reply = await fetch(`${options.url}/chat/completions`, {
       method: "POST",
       headers: {
@@ -40,26 +21,17 @@ export function createModel(options: {
       body: JSON.stringify({
         model: options.name,
         messages,
-        tools,
-        tool_choice: "required",
+        response_format: {
+          type: "json_schema",
+          json_schema: { name: "form", strict: true, schema },
+        },
         temperature: 0,
-        max_tokens: 1000,
+        max_tokens: 2000,
       }),
       signal: AbortSignal.timeout(options.timeoutMs),
     });
     if (!reply.ok) throw new Error(`the model answered ${reply.status}`);
-    const body = (await reply.json()) as { choices?: { message?: Partial<AssistantMessage> }[] };
-    const message = body.choices?.[0]?.message;
-    if (!message) throw new Error("the model sent an empty answer");
-    const calls = (message.tool_calls ?? []).map((call) => ({
-      id: randomUUID(),
-      type: "function" as const,
-      function: { name: call.function.name, arguments: call.function.arguments },
-    }));
-    return {
-      role: "assistant",
-      content: message.content ?? null,
-      ...(calls.length > 0 ? { tool_calls: calls } : {}),
-    };
+    const body = (await reply.json()) as { choices?: { message?: { content?: string } }[] };
+    return JSON.parse(body.choices?.[0]?.message?.content ?? "");
   };
 }

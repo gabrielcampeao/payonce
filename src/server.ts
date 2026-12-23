@@ -4,6 +4,7 @@ import files from "@fastify/static";
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import { number, required } from "./config.ts";
 import { connect, migrate } from "./db.ts";
+import { listItems } from "./items.ts";
 import { type Reason, reasons } from "./policy.ts";
 import {
   decideRefund,
@@ -13,7 +14,6 @@ import {
   refundQuery,
 } from "./refunds.ts";
 import { addMessage, createTicket, replyAsPerson } from "./tickets.ts";
-import { listItems } from "./tools.ts";
 
 const db = connect(required("DATABASE_URL"));
 const digest = (value: string) => createHash("sha256").update(value).digest();

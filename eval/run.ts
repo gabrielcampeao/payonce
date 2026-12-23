@@ -53,17 +53,16 @@ try {
       [id],
     );
     const names = rows.map((row) => row.name);
-    const calls = await stack.db.query<{ detail: string }>(
-      "select detail from events where ticket_id = $1 and kind = 'tool_called' order by id desc limit 1",
+    const events = await stack.db.query<{ kind: string }>(
+      "select kind from events where ticket_id = $1 and kind like 'agent_chose_%'",
       [id],
     );
-    const action = calls.rows[0]?.detail ?? "";
-    const chosen = action.startsWith("ask_customer")
-      ? "question"
-      : action.startsWith("ask_person")
-        ? "person"
-        : "none";
-    const got = names.length > 0 ? names : chosen;
+    const actions = {
+      agent_chose_ask_customer: "question",
+      agent_chose_ask_person: "person",
+    } as const;
+    const kind = events.rows[0]?.kind as keyof typeof actions | undefined;
+    const got = names.length > 0 ? names : kind ? actions[kind] : "none";
     const correct = JSON.stringify(got) === JSON.stringify(entry.expect);
     results.push({ ...entry, got, correct });
     process.stdout.write(".");
