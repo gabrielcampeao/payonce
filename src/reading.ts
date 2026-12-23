@@ -37,7 +37,7 @@ Answer with JSON that has these fields, in this order.
 "summary": one short sentence about what this customer asks for.
 
 "wants": one of
-- "money_back": this customer asks the shop to return the money they paid for their own item.
+- "money_back": this customer asks the shop to return the money they paid for their own item. This includes sending an item back for a refund, and items that are not in the list below.
 - "replacement_or_exchange": they want another unit, size or color, or a repair.
 - "information": they ask a question, including how refunds work or what would happen if they returned something.
 - "to_talk_to_a_person": they ask for a human or a manager.
@@ -57,7 +57,7 @@ The items this customer bought:
 
 const checkInstructions = `A shop is about to send money to a customer. Read what the customer wrote and answer with JSON that has these fields, in this order.
 
-"products": every word or phrase in the message that says what a product is, in any language, each with "words" and "item".
+"products": every word or phrase in the message that names or describes a product this customer wants money back for, in any language, each with "words" and "item". Leave out products they keep or only mention.
 - "words": copied exactly from the message, such as "lamp" or "the thing I drink from". Words like it, this, one of them, item, product, or a defect or a color do not say what the product is. Leave them out.
 - "item": the product in the list below that the words mean. Use "everything" for words that mean all they bought, such as "my whole order" or "all of it". Use "something else" if the product is not in the list.
 Use an empty list if the message does not say what the product is.
@@ -121,6 +121,11 @@ function askPerson(form: Form): Decision {
   return { action: "ask_person", summary: `The model understood: ${form.summary}` };
 }
 
+function hasWords(text: string, words: string): boolean {
+  const escaped = words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, "iu").test(text);
+}
+
 export function conclude(form: Form, check: Check, written: string, items: Item[]): Decision {
   const person = askPerson(form);
   if (check.asks_now !== "yes") return person;
@@ -130,25 +135,28 @@ export function conclude(form: Form, check: Check, written: string, items: Item[
     if (!item || !reasons.includes(reason)) throw new Error("the model answered outside the form");
     return item;
   });
-  const text = written.toLowerCase();
   const said = check.products
     .map(({ words, item }) => ({ words: words.trim().toLowerCase(), item }))
-    .filter(({ words }) => words && text.includes(words));
-  const clear = said.filter(({ words, item }) =>
-    said.every(
-      (other) =>
-        other.item === item || !(other.words.includes(words) || words.includes(other.words)),
-    ),
+    .filter(({ words }) => words && hasWords(written, words));
+  const clear = said.filter(
+    ({ words, item }) =>
+      said.every(
+        (other) =>
+          other.item === item || !(other.words.includes(words) || words.includes(other.words)),
+      ) && items.every(({ name }) => name === item || !hasWords(name, words)),
   );
   const named = new Set(clear.map(({ item }) => item));
-  const whole = form.which_items === "whole_order" && named.has(everything);
+  const whole =
+    form.which_items === "whole_order" &&
+    named.size > 0 &&
+    said.every((entry) => entry.item === everything);
   if (chosen.length === 0 || !chosen.every(({ name }) => whole || named.has(name))) {
     return { action: "ask_customer" };
   }
-  const twins = chosen.some(
-    ({ name }) => items.filter((item) => item.name === name && item.refund === "none").length > 1,
-  );
-  return twins && !whole ? person : { action: "refund", items: form.items };
+  const unsure = whole
+    ? new Set(chosen.map(({ order }) => order)).size > 1
+    : chosen.some(({ name }) => items.filter((item) => item.name === name).length > 1);
+  return unsure ? person : { action: "refund", items: form.items };
 }
 
 export async function readRequest(

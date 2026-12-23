@@ -3,13 +3,15 @@ import { test } from "node:test";
 import type { Item } from "../src/items.ts";
 import { type Check, conclude, type Form } from "../src/reading.ts";
 
-const item = (item_id: string, name: string): Item => ({
+const item = (item_id: string, name: string, change: Partial<Item> = {}): Item => ({
   item_id,
+  order: "A1",
   name,
   price: "$24.00",
   ordered: "2027-03-01",
   delivered: "2027-03-04",
   refund: "none",
+  ...change,
 });
 const items = [item("1", "Desk lamp"), item("2", "Coffee mug"), item("3", "Rain jacket")];
 const form = (...ids: string[]): Form => ({
@@ -95,6 +97,46 @@ const cases: [string, Form, Check, string, Item[], string][] = [
     check(["lamp", "Desk lamp"]),
     "Refund my lamp",
     [...items, item("4", "Desk lamp")],
+    "ask_person",
+  ],
+  [
+    "words that fit two different items",
+    form("1"),
+    check(["lamp", "Desk lamp"]),
+    "Refund my lamp",
+    [...items, item("4", "Floor lamp")],
+    "ask_customer",
+  ],
+  [
+    "words found only inside another word",
+    form("1"),
+    check(["lamp", "Desk lamp"]),
+    "Refund the clamp",
+    items,
+    "ask_customer",
+  ],
+  [
+    "the second of two equal items when the first was refunded",
+    form("1"),
+    check(["other lamp", "Desk lamp"]),
+    "Refund my other lamp",
+    [item("1", "Desk lamp", { refund: "paid" }), item("4", "Desk lamp")],
+    "ask_person",
+  ],
+  [
+    "everything except one item",
+    { ...form("1", "2", "3"), which_items: "whole_order" },
+    check(["everything", "everything"], ["lamp", "Desk lamp"]),
+    "Refund everything except the lamp",
+    items,
+    "ask_customer",
+  ],
+  [
+    "a whole order when there are two orders",
+    { ...form("1", "4"), which_items: "whole_order" },
+    check(["my whole order", "everything"]),
+    "Refund my whole order",
+    [...items, item("4", "Bookcase", { order: "B2" })],
     "ask_person",
   ],
   [

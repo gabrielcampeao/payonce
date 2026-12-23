@@ -3,6 +3,7 @@ import { formatMoney, type RefundStatus } from "./refunds.ts";
 
 export interface Item {
   item_id: string;
+  order: string;
   name: string;
   price: string;
   ordered: string;
@@ -12,7 +13,7 @@ export interface Item {
 
 export async function listItems(db: Db, customerId: string): Promise<Item[]> {
   const { rows } = await db.query<Omit<Item, "price"> & { amount_cents: number; currency: string }>(
-    `select i.id as item_id, i.name, i.amount_cents, o.currency,
+    `select i.id as item_id, i.order_id as "order", i.name, i.amount_cents, o.currency,
             to_char(o.placed_at, 'YYYY-MM-DD') as ordered,
             coalesce(to_char(o.delivered_at, 'YYYY-MM-DD'), 'not yet') as delivered,
             coalesce(r.status, 'none') as refund

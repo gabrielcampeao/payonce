@@ -137,11 +137,7 @@ test("erasing a customer removes what they wrote and keeps the refund", async ()
     ticketId: id,
   });
   assert.equal((await erase("shop")).status, 401);
-  assert.equal((await erase("operator")).status, 409);
-  await stack.db.query(
-    "update refunds set status = 'paid', provider_refund_id = 're_nina' where id = $1",
-    [refund?.id],
-  );
+  const other = await read<{ id: string }>(call("/customers/nina/tickets", { message: words }));
   assert.equal((await erase("operator")).status, 204);
 
   const { rows: tables } = await stack.db.query<{ name: string }>(
@@ -157,7 +153,14 @@ test("erasing a customer removes what they wrote and keeps the refund", async ()
     "select r.status, e.kind from refunds r join events e on e.refund_id = r.id where r.id = $1",
     [refund?.id],
   );
-  assert.deepEqual(rows, [{ status: "paid", kind: "refund_approved" }]);
+  assert.deepEqual(rows, [{ status: "approved", kind: "refund_approved" }]);
+  const kept = await read<{ status: string; refunds: { id: string }[] }>(call(`/tickets/${id}`));
+  assert.equal(kept.status, "done");
+  assert.deepEqual(
+    kept.refunds.map((entry) => entry.id),
+    [refund?.id],
+  );
+  assert.equal((await call(`/tickets/${other.id}`)).status, 404);
   assert.equal((await call("/customers/nobody", undefined, "operator", "DELETE")).status, 404);
 });
 

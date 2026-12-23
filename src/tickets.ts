@@ -80,24 +80,20 @@ export function eraseCustomer(db: Db, customerId: string): Promise<void> {
       customerId,
     ]);
     if (customer.rowCount === 0) throw new Problem(404, "customer not found");
-    const open = await tx.query(
-      `select 1 from refunds where customer_id = $1 and status in ('review', 'approved', 'sending')`,
-      [customerId],
-    );
-    if (open.rowCount !== 0) throw new Problem(409, "this customer has a refund in progress");
     const { rows } = await tx.query<{ id: string }>(
-      "select id from tickets where customer_id = $1 for update",
+      `update tickets set message = 'Erased', status = 'done', waiting_on = null, lease_until = null
+       where customer_id = $1 returning id`,
       [customerId],
     );
     const tickets = [rows.map((row) => row.id)];
+    await tx.query("delete from messages where ticket_id = any($1)", tickets);
+    await tx.query("delete from replies where ticket_id = any($1)", tickets);
+    await tx.query("delete from events where ticket_id = any($1) and refund_id is null", tickets);
     await tx.query(
-      "update events set ticket_id = null where ticket_id = any($1) and refund_id is not null",
+      `delete from tickets t where id = any($1)
+         and not exists (select 1 from ticket_refunds l where l.ticket_id = t.id)`,
       tickets,
     );
-    for (const table of ["events", "messages", "replies", "ticket_refunds"]) {
-      await tx.query(`delete from ${table} where ticket_id = any($1)`, tickets);
-    }
-    await tx.query("delete from tickets where id = any($1)", tickets);
   });
 }
 
