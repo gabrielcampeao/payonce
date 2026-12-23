@@ -121,7 +121,7 @@ export function requestRefund(
       await record(tx, { ...request, refundId: refund.id, kind: `refund_${status}`, detail: rule });
     }
     await tx.query(
-      "insert into ticket_refunds (ticket_id, refund_id) values ($1, $2) on conflict do nothing",
+      "insert into ticket_refunds (ticket_id, refund_id) values ($1, $2) on conflict (ticket_id, refund_id) do update set asked_at = clock_timestamp()",
       [request.ticketId, refund.id],
     );
     return refund;
@@ -179,7 +179,7 @@ export function finishRefund(
       "paid" in outcome
         ? await tx.query(
             `update refunds set status = 'paid', provider_refund_id = $2, lease_until = null,
-               last_error = null, updated_at = now() where id = $1 and status = 'sending'`,
+               last_error = null, updated_at = now() where id = $1 and status <> 'paid'`,
             [refund.id, outcome.paid],
           )
         : await tx.query(
