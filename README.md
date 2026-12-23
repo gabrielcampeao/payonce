@@ -18,6 +18,8 @@ Each failure was forced on 20 refunds, with real processes, real HTTP and a real
 
 An idempotency key solves most of it. When the key has expired, only checking the provider before paying again avoids the second refund.
 
+We also ran a small local model, Qwen3 4B, on 32 customer messages kept out of its tuning. It handled [31 of them correctly](docs/eval.json) and refunded nothing by mistake. The other one went to a person when a question to the customer was enough.
+
 ## Run it
 
 You need Node 22.18 or newer and any model server that speaks the chat completions format and supports JSON schema output. Postgres is downloaded with the packages.
