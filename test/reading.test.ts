@@ -339,6 +339,16 @@ for (const [chosen, other, words, text] of [
   ["Black cap", "Black cape", "black cape", "Refund the black cape"],
   ["Coffee mug", "Coffee mugs set", "coffee mugs", "Refund the coffee mugs set"],
   ["Chocolate milk", "Milk chocolate", "milk chocolate", "Refund the milk chocolate"],
+  ["Red hoodie", "Blue hoodies", "hoodie", "Refund the hoodie"],
+  ["Red hoodie", "Blue hoodie", "hoodies", "Refund the hoodies"],
+  ["Camera lens", "Contact lens", "lenses", "Refund the lenses"],
+  ["빨간 램프", "파란 램프", "램프를", "램프를 환불해 주세요"],
+  ["Vitamin A", "Vitamin C", "vitamin", "Refund the vitamin"],
+  ["USB-A cable", "USB-C cable", "USB cable", "Refund the USB cable"],
+  ["Hoodie", "Hoodie kids", "hoodies", "Refund the kids hoodies"],
+  ["T-shirts", "T-shirt", "t shirt", "Refund the t shirt"],
+  ["Sweet potato", "Red potato", "potatoes", "Refund the potatoes"],
+  ["Rote Lampe", "Blaue Lampe", "Lampen", "Geld für die Lampen zurück"],
 ] as const) {
   cases.push([
     `${chosen} when the customer may mean ${other}`,
@@ -361,4 +371,27 @@ test("a form with an unknown item or reason is refused", () => {
   assert.throws(() => conclude(form("9"), second, "Refund my lamp", items), /outside the form/);
   const odd = { ...form("1"), items: [{ item_id: "1", reason: "never_arrived" }] } as never;
   assert.throws(() => conclude(odd, second, "Refund my lamp", items), /outside the form/);
+});
+
+const catalogue = [
+  ...["Pen", "Pencil", "Lamp", "Lampshade", "Desk lamp", "Desk lamp bulb", "Desk lamp battery"],
+  ...["Lamp 1", "Lamp 10", "T-shirt", "Polo shirt", "Shirt", "Black cap", "Black cape", "Hoodie"],
+  ...["Red hoodie", "Coffee mug", "Coffee mugs set", "Chocolate milk", "Milk chocolate", "Tie"],
+  ...["Contact lens", "Camera lens", "Set of 4 glasses", "Glass", "USB-C cable", "USB cable"],
+  ...["Vitamin A", "Vitamin C", "Cookie", "Oat cookie", "Potato", "In-ear headphones"],
+  ...["台灯", "台灯灯泡", "护眼台灯", "램프", "빨간 램프", "Lampe", "Rote Lampe"],
+];
+
+test("a wrong pick between any two similar names never moves money", () => {
+  for (const chosen of catalogue) {
+    for (const other of catalogue.filter((name) => name !== chosen)) {
+      const pair = [item("1", chosen), item("2", other)];
+      const act = (words: string, name: string, id: string) =>
+        conclude(form(id), check([words, name]), `Refund the ${words} please`, pair).action;
+      for (const words of [other, `${other}s`, other.replace(/y$/, "ies")]) {
+        assert.equal(act(words, chosen, "1"), "ask_customer", `${words} read as ${chosen}`);
+      }
+      assert.equal(act(chosen, chosen, "1"), "refund", `${chosen} next to ${other}`);
+    }
+  }
 });

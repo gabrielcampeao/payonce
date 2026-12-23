@@ -131,19 +131,24 @@ const unspaced =
 const common = ["a", "an", "and", "for", "in", "of", "on", "the", "to", "with"];
 
 function split(text: string): string[] {
-  const words =
+  return (
     text
       .toLowerCase()
       .replace(unspaced, " $& ")
-      .match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
-  return words
-    .filter((word) => !common.includes(word))
-    .map((word) =>
-      word
-        .replace(/ies$/, "y")
-        .replace(/(?<=ss|x|ch|sh)es$/, "")
-        .replace(/(?<=[^s])s$/, ""),
-    );
+      .match(/[\p{L}\p{M}\p{N}]+/gu) ?? []
+  );
+}
+
+function isPlural(word: string, single: string): boolean {
+  return [`${single}s`, `${single}es`, single.replace(/y$/, "ies")].includes(word);
+}
+
+function same(a: string, b: string): boolean {
+  return a === b || isPlural(a, b) || isPlural(b, a);
+}
+
+function near(written: string, word: string): boolean {
+  return same(written, word) || (word.length > 1 && written.startsWith(word));
 }
 
 function hasWords(text: string, words: string): boolean {
@@ -153,19 +158,27 @@ function hasWords(text: string, words: string): boolean {
 }
 
 function fitsAnother(words: string, item: string, names: string[], written: string): boolean {
+  const has = (list: string[], word: string) => list.some((entry) => same(entry, word));
+  const hints = (list: string[], word: string) =>
+    !common.includes(word) && list.some((entry) => near(entry, word));
   const wanted = split(words);
-  const wrote = split(written);
   const own = split(item);
-  const shared = own.filter((word) => wanted.includes(word));
+  const shared = own.filter((word) => has(wanted, word));
+  const telling = shared.filter((word) => !common.includes(word));
+  const rest = split(written).filter((word) => !has(own, word));
   return names.some((name) => {
     if (name === item) return false;
     const other = split(name);
-    if (shared.length === 0) return other.some((word) => wanted.includes(word));
-    if (!shared.every((word) => other.includes(word))) return false;
+    if (telling.length === 0) return other.some((word) => hints(wanted, word));
+    if (!telling.every((word) => other.some((entry) => near(entry, word) || near(word, entry)))) {
+      return false;
+    }
     return (
       shared.length < own.length ||
-      hasWords(written, name) ||
-      other.some((word) => !own.includes(word) && wrote.includes(word))
+      split(written).some((_, start, all) =>
+        other.every((word, index) => same(all[start + index] ?? "", word)),
+      ) ||
+      other.some((word) => !has(own, word) && hints(rest, word))
     );
   });
 }
