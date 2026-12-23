@@ -81,7 +81,8 @@ export function eraseCustomer(db: Db, customerId: string): Promise<void> {
     ]);
     if (customer.rowCount === 0) throw new Problem(404, "customer not found");
     const { rows } = await tx.query<{ id: string }>(
-      `update tickets set message = 'Erased', status = 'done', waiting_on = null, lease_until = null
+      `update tickets set message = 'Erased', status = 'done', waiting_on = null,
+         lease_until = null, lease_token = lease_token + 1
        where customer_id = $1 returning id`,
       [customerId],
     );

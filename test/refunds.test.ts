@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
+import { workTicket } from "../src/agent.ts";
+import { inTx } from "../src/db.ts";
 import { decideRefund, operatorRefund, requestRefund } from "../src/refunds.ts";
-import { type Stack, startStack } from "./support/stack.ts";
+import { type Stack, startStack, until } from "./support/stack.ts";
 
 let stack: Stack;
 before(async () => {
@@ -109,4 +111,35 @@ test("money approved by a person does not use up the automatic limit", async () 
     ticketId,
   });
   assert.equal(refund?.status, "approved");
+});
+
+test("a worker that lost its ticket creates no refund", async () => {
+  const [itemId] = await order("helena", 2400);
+  await stack.db.query("update tickets set status = 'done'");
+  const ticketId = await ticket("helena");
+  const decision = { action: "refund", items: [{ item_id: itemId, reason: "damaged" }] };
+  await stack.db.query("insert into messages (ticket_id, seq, body) values ($1, 1, $2)", [
+    ticketId,
+    { role: "assistant", content: "I passed your refund request on.", decision },
+  ]);
+  const noModel = () => Promise.reject(new Error("the decision was already saved"));
+  let work: Promise<boolean> | undefined;
+  await inTx(stack.db, async (tx) => {
+    await tx.query("select 1 from customers where id = 'helena' for update");
+    work = workTicket(stack.db, noModel, { leaseMs: 30_000, retryBaseMs: 100 });
+    await until("the worker to reach the refund", async () => {
+      const { rows } = await stack.db.query(
+        `select 1 from pg_stat_activity where datname = current_database()
+           and wait_event_type = 'Lock' and query like '%for update of c%'`,
+      );
+      return rows.length > 0;
+    });
+    await tx.query(
+      "update tickets set status = 'done', lease_token = lease_token + 1 where id = $1",
+      [ticketId],
+    );
+  });
+  assert.equal(await work, true);
+  const { rows } = await stack.db.query("select 1 from refunds where item_id = $1", [itemId]);
+  assert.equal(rows.length, 0);
 });

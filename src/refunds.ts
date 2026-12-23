@@ -100,10 +100,12 @@ async function linkRefund(tx: Tx, ticketId: string, refundId: string): Promise<v
 export function requestRefund(
   db: Db,
   request: { itemId: string; customerId: string; reason: Reason; ticketId: string },
+  stillMine: (tx: Tx) => Promise<void> = async () => {},
 ): Promise<Refund | null> {
   return inTx(db, async (tx) => {
     const item = await findItem(tx, request.itemId);
     if (!item || item.customer_id !== request.customerId) return null;
+    await stillMine(tx);
 
     let refund = await findRefund(tx, item.id);
     if (!refund) {

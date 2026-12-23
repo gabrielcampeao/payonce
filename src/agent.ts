@@ -89,12 +89,11 @@ async function converse(db: Db, model: Model, ticket: Ticket): Promise<void> {
   switch (decision.action) {
     case "refund": {
       for (const { item_id, reason } of decision.items) {
-        const refund = await requestRefund(db, {
-          itemId: item_id,
-          customerId: ticket.customer_id,
-          reason,
-          ticketId: ticket.id,
-        });
+        const refund = await requestRefund(
+          db,
+          { itemId: item_id, customerId: ticket.customer_id, reason, ticketId: ticket.id },
+          (tx) => hold(tx, ticket, "attempts = attempts"),
+        );
         if (!refund) throw new Error(`this customer has no item ${item_id}`);
       }
       if (await park(db, ticket)) return;

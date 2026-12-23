@@ -138,7 +138,11 @@ test("erasing a customer removes what they wrote and keeps the refund", async ()
   });
   assert.equal((await erase("shop")).status, 401);
   const other = await read<{ id: string }>(call("/customers/nina/tickets", { message: words }));
+  const lease = async () =>
+    (await stack.db.query("select lease_token from tickets where id = $1", [id])).rows[0];
+  const held = await lease();
   assert.equal((await erase("operator")).status, 204);
+  assert.notDeepEqual(await lease(), held);
 
   const { rows: tables } = await stack.db.query<{ name: string }>(
     "select table_name as name from information_schema.tables where table_schema = 'public'",

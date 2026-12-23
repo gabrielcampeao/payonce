@@ -20,9 +20,9 @@ const form = (...ids: string[]): Form => ({
   which_items: "named_or_described",
   items: ids.map((item_id) => ({ item_id, reason: "damaged" })),
 });
-const check = (...products: [string, string][]): Check => ({
+const check = (...products: [string, string, "no"?][]): Check => ({
   asks_now: "yes",
-  products: products.map(([words, name]) => ({ words, item: name })),
+  products: products.map(([words, name, refund = "yes"]) => ({ words, item: name, refund })),
 });
 
 const cases: [string, Form, Check, string, Item[], string][] = [
@@ -126,10 +126,74 @@ const cases: [string, Form, Check, string, Item[], string][] = [
   [
     "everything except one item",
     { ...form("1", "2", "3"), which_items: "whole_order" },
-    check(["everything", "everything"], ["lamp", "Desk lamp"]),
+    check(["everything", "everything"], ["lamp", "Desk lamp", "no"]),
     "Refund everything except the lamp",
     items,
     "ask_customer",
+  ],
+  [
+    "an item the customer keeps",
+    form("1", "2"),
+    check(["lamp", "Desk lamp", "no"], ["mug", "Coffee mug"]),
+    "I love the lamp, refund the mug",
+    items,
+    "ask_customer",
+  ],
+  [
+    "a whole order that also names a broken item",
+    { ...form("1", "2", "3"), which_items: "whole_order" },
+    check(["whole order", "everything"], ["lamp", "Desk lamp"]),
+    "Refund my whole order, the lamp came broken",
+    items,
+    "refund",
+  ],
+  [
+    "a whole order and a product from another shop",
+    { ...form("1", "2", "3"), which_items: "whole_order" },
+    check(["whole order", "everything"], ["keyboard", "something else"]),
+    "Refund my whole order and the keyboard",
+    items,
+    "ask_customer",
+  ],
+  [
+    "one of two whole orders",
+    { ...form("4"), which_items: "whole_order" },
+    check(["my whole order", "everything"]),
+    "Refund my whole order",
+    [...items, item("4", "Bookcase", { order: "B2" })],
+    "ask_person",
+  ],
+  [
+    "a longer phrase that fits two different items",
+    form("1"),
+    check(["my lamp", "Desk lamp"]),
+    "Refund my lamp",
+    [...items, item("4", "Floor lamp")],
+    "ask_customer",
+  ],
+  [
+    "a full name that another item name contains",
+    form("1"),
+    check(["desk lamp", "Desk lamp"]),
+    "Refund my desk lamp",
+    [...items, item("4", "Desk lamp bulb")],
+    "refund",
+  ],
+  [
+    "a short name read from a longer one",
+    form("1"),
+    check(["desk lamp", "Desk lamp"]),
+    "Refund my desk lamp bulb",
+    [...items, item("4", "Desk lamp bulb")],
+    "ask_customer",
+  ],
+  [
+    "an item named in a language without spaces",
+    form("1"),
+    check(["台灯", "Desk lamp"]),
+    "请退款我的台灯",
+    items,
+    "refund",
   ],
   [
     "a whole order when there are two orders",
@@ -138,6 +202,22 @@ const cases: [string, Form, Check, string, Item[], string][] = [
     "Refund my whole order",
     [...items, item("4", "Bookcase", { order: "B2" })],
     "ask_person",
+  ],
+  [
+    "words that do not say what the product is",
+    form("1"),
+    check(["wrong color", "not a product"]),
+    "Refund please, wrong color",
+    items,
+    "ask_customer",
+  ],
+  [
+    "a named item next to its defect",
+    form("1"),
+    check(["lamp", "Desk lamp"], ["broken", "not a product", "no"]),
+    "Refund my lamp, it is broken",
+    items,
+    "refund",
   ],
   [
     "a question about refunds",
