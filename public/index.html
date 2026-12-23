@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Payonce</title>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <a class="brand" href="#"><img src="/icon.svg" alt="" width="24" height="24" />Payonce</a>
+      <a id="new" class="button" href="#new" hidden>New ticket</a>
+    </header>
+    <p id="notice" role="alert" hidden></p>
+    <main>
+      <nav id="list" aria-label="Tickets"></nav>
+      <section id="detail" aria-live="polite"></section>
+    </main>
+  </body>
+</html>

@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 352" font-family="Segoe UI, Helvetica, Arial, sans-serif" font-size="15" fill="#17211f">
+  <title>How a request becomes one refund</title>
+  <defs>
+    <marker id="tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M1 1 9 5 1 9" fill="none" stroke="#56635f" stroke-width="1.6"/>
+    </marker>
+  </defs>
+  <rect width="960" height="352" fill="#fff"/>
+  <g fill="#fff" stroke="#8a9893">
+    <rect x="20" y="72" width="140" height="72" rx="6"/>
+    <rect x="212" y="72" width="150" height="72" rx="6"/>
+    <rect x="414" y="72" width="140" height="72" rx="6"/>
+    <rect x="606" y="72" width="150" height="72" rx="6"/>
+    <rect x="808" y="72" width="132" height="72" rx="6"/>
+    <rect x="414" y="196" width="140" height="58" rx="6"/>
+  </g>
+  <g text-anchor="middle">
+    <g font-weight="600">
+      <text x="90" y="103">Customer</text>
+      <text x="287" y="103">Model</text>
+      <text x="484" y="103">Shop rules</text>
+      <text x="681" y="103">Worker</text>
+      <text x="874" y="103">Provider</text>
+      <text x="484" y="221">Person</text>
+    </g>
+    <g font-size="13" fill="#56635f">
+      <text x="90" y="125">writes a message</text>
+      <text x="287" y="125">chooses an action</text>
+      <text x="484" y="125">decide the refund</text>
+      <text x="681" y="125">pays the refund</text>
+      <text x="874" y="125">moves the money</text>
+      <text x="484" y="241">approves or denies</text>
+      <text x="782" y="54">1. on a retry: was it paid?</text>
+      <text x="782" y="172">2. pay, same key every time</text>
+    </g>
+  </g>
+  <g fill="none" stroke="#56635f" stroke-width="1.5" marker-end="url(#tip)">
+    <path d="M160 108H208"/>
+    <path d="M362 108H410"/>
+    <path d="M554 108H602"/>
+    <path d="M756 94H804"/>
+    <path d="M756 122H804"/>
+    <path d="M484 144V192"/>
+    <path d="M554 225H681V148"/>
+    <path d="M90 284V148"/>
+  </g>
+  <rect x="20" y="288" width="920" height="46" rx="6" fill="#dcefe8"/>
+  <text x="480" y="317" text-anchor="middle"><tspan font-weight="600">Postgres</tspan> saves each step before the next one starts. The reply is written from what was saved</text>
+</svg>
