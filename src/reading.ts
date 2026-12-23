@@ -104,7 +104,7 @@ function checkSchema(names: string[]): object {
     properties: {
       products: {
         type: "array",
-        maxItems: 10,
+        maxItems: 20,
         items: {
           type: "object",
           additionalProperties: false,
@@ -126,28 +126,37 @@ function askPerson(form: Form): Decision {
 }
 
 const unspaced =
-  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/gu;
 
 function split(text: string): string[] {
-  return text.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+  return (
+    text
+      .toLowerCase()
+      .replace(unspaced, " $& ")
+      .match(/[\p{L}\p{M}\p{N}]+/gu) ?? []
+  );
 }
 
 function hasWords(text: string, words: string): boolean {
-  if (unspaced.test(words)) return text.toLowerCase().includes(words.toLowerCase());
+  if (words.search(unspaced) >= 0) return text.toLowerCase().includes(words.toLowerCase());
   const escaped = words.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   return new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])${escaped}(?![\\p{L}\\p{M}\\p{N}])`, "iu").test(text);
 }
 
 function fitsAnother(words: string, item: string, names: string[], written: string): boolean {
-  const known = split(words).filter((word) => names.some((name) => split(name).includes(word)));
-  if (known.length === 0) return false;
-  const full = split(item).every((word) => known.includes(word));
-  return names.some(
-    (name) =>
-      name !== item &&
-      known.every((word) => split(name).includes(word)) &&
-      !(full && !hasWords(written, name)),
-  );
+  if (item === everything) return false;
+  const wrote = (text: string) => (word: string) =>
+    split(text).some((entry) => entry.startsWith(word));
+  const own = split(item);
+  const shared = own.filter(wrote(words));
+  return names.some((name) => {
+    if (name === item) return false;
+    const other = split(name);
+    if (shared.length === 0) return other.some(wrote(words));
+    if (!shared.every((word) => other.includes(word))) return false;
+    const extra = other.filter((word) => !own.includes(word));
+    return shared.length < own.length || extra.some(wrote(written));
+  });
 }
 
 export function conclude(form: Form, check: Check, written: string, items: Item[]): Decision {
@@ -178,8 +187,8 @@ export function conclude(form: Form, check: Check, written: string, items: Item[
   const whole =
     form.which_items === "whole_order" &&
     named.has(everything) &&
-    !named.has(somethingElse) &&
-    kept.size === 0;
+    products.every(({ item }) => item === everything) &&
+    check.products.every(({ refund }) => refund === "yes");
   if (chosen.length === 0 || !chosen.every(({ name }) => whole || named.has(name))) {
     return { action: "ask_customer" };
   }
